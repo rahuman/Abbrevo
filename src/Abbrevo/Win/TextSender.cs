@@ -35,6 +35,57 @@ internal static class TextSender
         Send(batch);
     }
 
+    /// <summary>Types text that may contain {key:…} presses and {delay:…} pauses.</summary>
+    public static void TypeWithActions(string text, int delayMs)
+    {
+        foreach (var part in Abbrevo.Core.Keystrokes.Split(text))
+        {
+            switch (part.Kind)
+            {
+                case Abbrevo.Core.Keystrokes.PartKind.Text: Type(part.Value, delayMs); break;
+                case Abbrevo.Core.Keystrokes.PartKind.Delay:
+                    if (int.TryParse(part.Value, out int ms)) Thread.Sleep(Math.Clamp(ms, 0, 10000));
+                    break;
+                case Abbrevo.Core.Keystrokes.PartKind.Key:
+                    for (int i = 0; i < Math.Clamp(part.Repeat, 1, 100); i++) Chord(part.Value, Math.Max(delayMs, 10));
+                    break;
+            }
+        }
+    }
+
+    /// <summary>Presses e.g. "Ctrl+Shift+Tab" once. Unknown key names are skipped.</summary>
+    public static void Chord(string spec, int delayMs)
+    {
+        var mods = new List<int>();
+        int vk = 0;
+        foreach (var p in spec.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            switch (p.ToLowerInvariant())
+            {
+                case "ctrl" or "control": mods.Add(VK_CONTROL); break;
+                case "alt": mods.Add(VK_MENU); break;
+                case "shift": mods.Add(VK_SHIFT); break;
+                case "win": mods.Add(VK_LWIN); break;
+                case "enter": vk = VK_RETURN; break;
+                case "esc": vk = 0x1B; break;
+                case "del": vk = 0x2E; break;
+                case "pgup": vk = 0x21; break;
+                case "pgdn": vk = 0x22; break;
+                default:
+                    if (p.Length == 1 && char.IsLetterOrDigit(p[0])) vk = char.ToUpperInvariant(p[0]);
+                    else if (Enum.TryParse<Keys>(p, true, out var k)) vk = (int)k;
+                    break;
+            }
+        }
+        if (vk == 0) return;
+        var l = new List<INPUT>();
+        foreach (var m in mods) l.Add(Key(m, false));
+        l.Add(Key(vk, false)); l.Add(Key(vk, true));
+        for (int i = mods.Count - 1; i >= 0; i--) l.Add(Key(mods[i], true));
+        Send(l);
+        if (delayMs > 0) Thread.Sleep(delayMs);
+    }
+
     public static void CursorLeft(int count, int delayMs)
     {
         if (count > 0) Thread.Sleep(SettleMs);
@@ -74,7 +125,8 @@ internal static class TextSender
     private static INPUT Key(int vk, bool up)
     {
         uint flags = up ? KEYEVENTF_KEYUP : 0;
-        if (vk is VK_LEFT or VK_RCONTROL or VK_RMENU) flags |= KEYEVENTF_EXTENDEDKEY;
+        // Navigation keys share scan codes with the keypad: mark them extended so NumLock doesn't change them.
+        if (vk is VK_LEFT or VK_RCONTROL or VK_RMENU or (>= 0x21 and <= 0x28) or 0x2D or 0x2E or VK_LWIN or VK_RWIN) flags |= KEYEVENTF_EXTENDEDKEY;
         return new()
         {
             type = INPUT_KEYBOARD,

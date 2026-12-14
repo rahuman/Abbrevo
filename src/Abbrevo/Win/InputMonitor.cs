@@ -64,6 +64,11 @@ internal sealed class InputMonitor : IDisposable
         if (error != null) throw error;
     }
 
+    /// <summary>Opt-in phrase tracker (null = off). Used only on the hook thread.</summary>
+    public PhraseTracker? Phrases { get; set; }
+    /// <summary>Raised on the hook thread when a phrase was typed often enough to suggest it.</summary>
+    public event Action<string>? PhraseRepeated;
+
     public void Dispose()
     {
         if (_threadId != 0) PostThreadMessage(_threadId, WM_QUIT, UIntPtr.Zero, IntPtr.Zero);
@@ -75,7 +80,7 @@ internal sealed class InputMonitor : IDisposable
         if (nCode >= 0)
         {
             int m = (int)wParam;
-            if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN) _matcher.Reset(); // caret may have moved
+            if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN) { _matcher.Reset(); Phrases?.Reset(); } // caret may have moved
         }
         return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
     }
@@ -106,7 +111,7 @@ internal sealed class InputMonitor : IDisposable
         if (Busy) { _matcher.Reset(); return false; }
 
         var fg = GetForegroundWindow();
-        if (fg != _lastFg) { _lastFg = fg; _matcher.Reset(); _fgExcluded = IsExcluded(fg); }
+        if (fg != _lastFg) { _lastFg = fg; _matcher.Reset(); Phrases?.Reset(); _fgExcluded = IsExcluded(fg); }
         _matcher.Title = WindowTitle(fg); // browser tabs change the title without changing the window
         if (_fgExcluded) return false;
 
@@ -119,12 +124,12 @@ internal sealed class InputMonitor : IDisposable
             case VK_LWIN or VK_RWIN:
                 _matcher.Reset(); return false;
             case VK_BACK:
-                _matcher.Backspace(); return false;
+                _matcher.Backspace(); Phrases?.Feed('\b'); return false;
         }
 
         bool ctrl = Down(VK_CONTROL), alt = Down(VK_MENU);
         bool altGr = Down(VK_RMENU) && ctrl; // AltGr = Ctrl+RightAlt on many layouts: still typing
-        if ((ctrl || alt) && !altGr || Down(VK_LWIN) || Down(VK_RWIN)) { _matcher.Reset(); return false; }
+        if ((ctrl || alt) && !altGr || Down(VK_LWIN) || Down(VK_RWIN)) { _matcher.Reset(); Phrases?.Reset(); return false; }
 
         // Translate to characters using the foreground window's layout.
         Array.Clear(_state);
@@ -136,10 +141,11 @@ internal sealed class InputMonitor : IDisposable
         // flags 0x4: do not change kernel keyboard state, so dead keys (´ + e = é) keep working.
         int n = ToUnicodeEx(k.vkCode, k.scanCode, _state, _chars, 8, 0x4, hkl);
         if (n < 0) return false;                  // dead key: wait for the next key
-        if (n == 0) { _matcher.Reset(); return false; } // arrows, Home, Delete, F-keys...: caret moved
+        if (n == 0) { _matcher.Reset(); Phrases?.Reset(); return false; } // arrows, Home, Delete, F-keys...: caret moved
 
         for (int i = 0; i < n && i < _chars.Length; i++)
         {
+            if (Phrases?.Feed(_chars[i]) is { } phrase) PhraseRepeated?.Invoke(phrase);
             var match = _matcher.Feed(_chars[i]);
             if (match is { } r)
             {

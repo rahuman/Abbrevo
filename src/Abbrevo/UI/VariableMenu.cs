@@ -34,10 +34,12 @@ internal static class VariableMenu
         ("Cursor position after expanding", "{cursor}"),
         ("Enter key / new line", "{enter}"),
         ("Tab key", "{tab}"),
+        ("Press keys  (e.g. Ctrl+S, Down 3)", "{key:Ctrl+S}"),
+        ("Wait half a second", "{delay:500}"),
         ("Literal {", "{{"),
     };
 
-    public static ContextMenuStrip Create(TextBox target)
+    public static ContextMenuStrip Create(TextBoxBase target, IEnumerable<string>? snippets = null)
     {
         var menu = new ContextMenuStrip();
         foreach (var (label, token) in Items)
@@ -49,6 +51,18 @@ internal static class VariableMenu
                 target.SelectedText = t;
                 target.Focus();
             });
+        }
+        var nested = snippets?.Distinct().OrderBy(a => a, StringComparer.OrdinalIgnoreCase).Take(200).ToList();
+        if (nested is { Count: > 0 })
+        {
+            var sub = new ToolStripMenuItem("Another snippet");
+            foreach (var a in nested)
+            {
+                var t = "{snippet:" + a + "}";
+                sub.DropDownItems.Add(a, null, (_, _) => { target.SelectedText = t; target.Focus(); });
+            }
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(sub);
         }
         return menu;
     }

@@ -39,11 +39,20 @@ internal sealed class ManagerForm : Form
     private readonly ToggleSwitch _confirm = new("Ask before expanding");
     private readonly ToggleSwitch _adapt = new("Match my capitals");
     private readonly FlowLayoutPanel _more = new() { AutoSize = true, WrapContents = true, BackColor = Color.Transparent, Dock = DockStyle.Fill, Visible = false, Margin = new Padding(0, 0, 0, 4) };
-    private const string AllFolders = "All folders", NoFolder = "(no folder)";
+    private const string AllFolders = "All folders", NoFolder = "(no folder)", MostUsed = "★ Most used",
+        Unused = "◌ Not used in 90 days", Dupes = "⧉ Duplicates", Team = "◆ Team library";
+    private readonly HotkeyBox _hotkey = new("");
+    private readonly ToggleSwitch _formatted = new("Formatted");
+    private readonly Card _richCard = new() { Dock = DockStyle.Fill, Radius = 8, Padding = new Padding(10, 8, 6, 6), Visible = false };
+    private readonly RichTextBox _rich = new() { BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, Font = Theme.Body, BackColor = Theme.Card, DetectUrls = true };
+    private readonly FlowLayoutPanel _richTools = new() { AutoSize = true, WrapContents = false, BackColor = Color.Transparent, Visible = false, Margin = Padding.Empty };
+    private PillButton? _saveBtn;
+    private bool _readOnly;
+    private TextBoxBase Editor => _formatted.Checked ? _rich : _text.Box;
     private Snippet? _current;
 
     // Clipboard
-    private readonly InputBox _clipSearch = new(placeholder: "Search clipboard history");
+    private readonly InputBox _clipSearch = new(placeholder: "Search history  (try link:, email:, path:)");
     private readonly RichList _clipList = new() { Dock = DockStyle.Fill, MonoPrimary = true };
     private readonly TextBox _clipPreview = new() { Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, Font = Theme.Mono, BackColor = Theme.Card, ScrollBars = ScrollBars.Vertical };
     private readonly Label _hotkeyStatus = Theme.Note("", 380);
@@ -142,13 +151,29 @@ internal sealed class ManagerForm : Form
     private Control BuildSnippetsPage()
     {
         _list.Primary = o => ((Snippet)o).Abbreviation;
-        _list.Secondary = o => { var s = (Snippet)o; return (s.Folder.Length > 0 && _folderFilter.SelectedIndex <= 0 ? s.Folder + " · " : "") + (s.Description.Length > 0 ? s.Description : OneLine(s.Text)); };
+        _list.Secondary = o =>
+        {
+            var s = (Snippet)o;
+            var f = _folderFilter.SelectedItem as string;
+            var usage = f is MostUsed or Unused ? SnippetStats.UsageText(s, DateTime.UtcNow) + " · " : "";
+            return usage + (s.Folder.Length > 0 && f is null or AllFolders or MostUsed or Unused or Dupes or Team ? s.Folder + " · " : "") + (s.Description.Length > 0 ? s.Description : OneLine(s.Text));
+        };
         _list.Toggle = o => ((Snippet)o).Enabled;
         _list.Dimmed = o => !((Snippet)o).Enabled;
-        _list.Badge = o => ((Snippet)o).Instant ? "instant" : "";
+        _list.Badge = o =>
+        {
+            var s = (Snippet)o;
+            var parts = new List<string>();
+            if (s.Shared) parts.Add("team");
+            if (s.IsRich) parts.Add("formatted");
+            if (s.Instant) parts.Add("instant");
+            if (s.Hotkey.Length > 0) parts.Add(Shortcuts.Display(s.Hotkey));
+            return string.Join(" · ", parts);
+        };
         _list.ToggleClicked += o =>
         {
             var s = (Snippet)o;
+            if (s.Shared) { MessageBox.Show(this, "Team snippets are read-only. Turn off the whole team library in Settings, or copy this snippet to your own and change that.", AppInfo.Name); _list.Invalidate(); return; }
             s.Enabled = !s.Enabled;
             if (ReferenceEquals(s, _current)) _enabled.Checked = s.Enabled;
             _host.Save();
@@ -156,7 +181,7 @@ internal sealed class ManagerForm : Form
         _list.SelectedIndexChanged += (_, _) => { if (_list.SelectedItem is Snippet s && !ReferenceEquals(s, _current)) Edit(s); };
         _list.KeyDown += (_, e) =>
         {
-            if (KeySpec.Is(e, S, Shortcuts.Toggle) && _list.SelectedItem is Snippet s) { s.Enabled = !s.Enabled; _enabled.Checked = s.Enabled; _host.Save(); _list.Invalidate(); e.Handled = e.SuppressKeyPress = true; }
+            if (KeySpec.Is(e, S, Shortcuts.Toggle) && _list.SelectedItem is Snippet { Shared: false } s) { s.Enabled = !s.Enabled; _enabled.Checked = s.Enabled; _host.Save(); _list.Invalidate(); e.Handled = e.SuppressKeyPress = true; }
             else if (KeySpec.Is(e, S, Shortcuts.Delete)) { DeleteCurrent(); e.Handled = true; }
         };
         _search.Box.TextChanged += (_, _) => RefreshList();
@@ -184,6 +209,8 @@ internal sealed class ManagerForm : Form
         delBtn.Click += (_, _) => DeleteCurrent();
         var tools = new ContextMenuStrip { Font = Theme.Body, ShowImageMargin = false };
         tools.Items.Add("Folders…", null, (_, _) => EditFolders());
+        tools.Items.Add("Version history of this snippet…", null, (_, _) => ShowHistory());
+        tools.Items.Add("Recycle bin…", null, (_, _) => ShowTrash());
         tools.Items.Add(new ToolStripSeparator());
         tools.Items.Add("Import (CSV, TXT, JSON)…", null, (_, _) => ImportSnippets());
         tools.Items.Add("Export to CSV…", null, (_, _) => ExportSnippets("csv"));
@@ -217,16 +244,50 @@ internal sealed class ManagerForm : Form
         var moreToggle = new PillButton("More options ▾", ButtonKind.Plain);
         moreToggle.Click += (_, _) => { _more.Visible = !_more.Visible; moreToggle.Text = _more.Visible ? "Fewer options ▴" : "More options ▾"; };
         rg.Controls.Add(Row(_enabled, _instant, _case, moreToggle), 0, 2);
-        _more.Controls.AddRange(new Control[] { _keepEnd, _inside, _keepAbbr, _adapt, _confirm, _raw });
+        var hkLabel = new Label { Text = "Hotkey", AutoSize = true, Margin = new Padding(6, 8, 8, 0) };
+        var hkOff = PillButton.Icon("\uE711", "No hotkey", _tips, ButtonKind.Plain);
+        hkOff.Click += (_, _) => _hotkey.Spec = "";
+        _tips.SetToolTip(_hotkey, "Press a key combo (with Ctrl, Alt or Shift) to insert this snippet from any app.");
+        _hotkey.Width = 170;
+        var hkRow = Row(hkLabel, _hotkey, hkOff);
+        hkRow.Dock = DockStyle.None; hkRow.Margin = new Padding(0, 2, 0, 2);
+        _more.Controls.AddRange(new Control[] { _keepEnd, _inside, _keepAbbr, _adapt, _confirm, _raw, hkRow });
         rg.Controls.Add(_more, 0, 3);
         var worksIn = new Label { Text = "Works in", AutoSize = true, Margin = new Padding(2, 8, 8, 0) };
         rg.Controls.Add(Row(worksIn, _scope, _apps), 0, 4);
-        rg.Controls.Add(Theme.Caption("EXPANDS TO"), 0, 5);
-        rg.Controls.Add(_text, 0, 6);
+        var cap = Theme.Caption("EXPANDS TO");
+        cap.Margin = new Padding(0, 10, 12, 0);
+        _formatted.Margin = new Padding(0, 2, 8, 0);
+        _tips.SetToolTip(_formatted, "Keep fonts, bold, colours and links. Formatted snippets are pasted.");
+        foreach (var (glyph, tip, style) in new[] { ("\uE8DD", "Bold", FontStyle.Bold), ("\uE8DB", "Italic", FontStyle.Italic), ("\uE8DC", "Underline", FontStyle.Underline) })
+        {
+            var b = PillButton.Icon(glyph, tip, _tips, ButtonKind.Plain);
+            b.Click += (_, _) => ToggleStyle(style);
+            _richTools.Controls.Add(b);
+        }
+        var bullets = PillButton.Icon("\uE8FD", "Bullets", _tips, ButtonKind.Plain);
+        bullets.Click += (_, _) => { _rich.SelectionBullet = !_rich.SelectionBullet; _rich.Focus(); };
+        var colour = PillButton.Icon("\uE790", "Text colour", _tips, ButtonKind.Plain);
+        colour.Click += (_, _) =>
+        {
+            using var cd = new ColorDialog { Color = _rich.SelectionColor, FullOpen = false };
+            if (cd.ShowDialog(this) == DialogResult.OK) _rich.SelectionColor = cd.Color;
+            _rich.Focus();
+        };
+        _richTools.Controls.Add(bullets);
+        _richTools.Controls.Add(colour);
+        _formatted.CheckedChanged += (_, _) => SwitchFormatted();
+        var capRow = Row(cap, _formatted, _richTools);
+        rg.Controls.Add(capRow, 0, 5);
+        var editorHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = Padding.Empty };
+        _richCard.Controls.Add(_rich);
+        editorHost.Controls.Add(_richCard);
+        editorHost.Controls.Add(_text);
+        rg.Controls.Add(editorHost, 0, 6);
 
         var insertVar = new PillButton("Insert variable ▾", ButtonKind.Plain);
-        insertVar.Click += (_, _) => VariableMenu.Create(_text.Box).Show(insertVar, new Point(0, insertVar.Height));
-        var save = new PillButton("Save", ButtonKind.Primary);
+        insertVar.Click += (_, _) => VariableMenu.Create(Editor, Lib.Snippets.Select(x => x.Abbreviation)).Show(insertVar, new Point(0, insertVar.Height));
+        var save = _saveBtn = new PillButton("Save", ButtonKind.Primary);
         save.Click += (_, _) => SaveCurrent();
         var hint = _editorHint;
         hint.Anchor = AnchorStyles.Left; hint.Margin = new Padding(8, 10, 0, 0);
@@ -263,10 +324,16 @@ internal sealed class ManagerForm : Form
         string? f = _folderFilter.SelectedItem as string;
         _list.BeginUpdate();
         _list.Items.Clear();
-        foreach (var s in Lib.Snippets.OrderBy(s => s.Folder, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Abbreviation, StringComparer.OrdinalIgnoreCase))
+        var now = DateTime.UtcNow;
+        IEnumerable<Snippet> source = f == Team ? _host.Shared : Lib.Snippets.Concat(f is null or AllFolders ? _host.Shared : Array.Empty<Snippet>());
+        source = f == MostUsed ? source.Where(x => x.Uses > 0).OrderByDescending(x => x.Uses)
+               : f == Unused ? source.Where(x => SnippetStats.IsUnused(x, now)).OrderBy(x => x.LastUsedUtc ?? DateTime.MinValue)
+               : f == Dupes ? SnippetStats.Duplicates(Lib.Snippets).OrderBy(x => x.Abbreviation, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Text)
+               : source.OrderBy(x => x.Folder, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Abbreviation, StringComparer.OrdinalIgnoreCase);
+        foreach (var s in source)
         {
             if (f == NoFolder && s.Folder.Length > 0) continue;
-            if (f is not (null or AllFolders or NoFolder) && !Scope.Chain(Scope.Norm(s.Folder)).Contains(f, StringComparer.OrdinalIgnoreCase)) continue;
+            if (f is not (null or AllFolders or NoFolder or MostUsed or Unused or Dupes or Team) && !Scope.Chain(Scope.Norm(s.Folder)).Contains(f, StringComparer.OrdinalIgnoreCase)) continue;
             if (q.Length > 0 && !(s.Abbreviation.Contains(q, StringComparison.OrdinalIgnoreCase)
                                   || s.Description.Contains(q, StringComparison.OrdinalIgnoreCase)
                                   || s.Folder.Contains(q, StringComparison.OrdinalIgnoreCase)
@@ -286,7 +353,8 @@ internal sealed class ManagerForm : Form
     {
         var names = FolderNames();
         var keep = _folderFilter.SelectedItem as string ?? AllFolders;
-        var items = new List<string> { AllFolders };
+        var items = new List<string> { AllFolders, MostUsed, Unused, Dupes };
+        if (_host.Shared.Count > 0) items.Add(Team);
         if (names.Count > 0) items.Add(NoFolder);
         items.AddRange(names);
         if (!_folderFilter.Items.Cast<string>().SequenceEqual(items))
@@ -300,7 +368,7 @@ internal sealed class ManagerForm : Form
             _folder.Box.AutoCompleteSource = AutoCompleteSource.CustomSource;
             _folder.Box.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
         }
-        _folderFilter.Visible = names.Count > 0;
+
     }
 
     private void EditFolders()
@@ -357,9 +425,19 @@ internal sealed class ManagerForm : Form
         _abbr.Box.Focus();
     }
 
+    public void NewSnippetFromText(string text)
+    {
+        _tabs.SelectedIndex = 0;
+        NewSnippet();
+        _text.Text = text.ReplaceLineEndings("\r\n");
+        _desc.Text = OneLine(text).Length > 40 ? OneLine(text)[..40] + "…" : OneLine(text);
+        Activate();
+    }
+
     private void Edit(Snippet? s)
     {
         _current = s;
+        _readOnly = s?.Shared == true;
         _editorTitle.Text = s == null ? "New snippet" : s.Abbreviation;
         _abbr.Text = s?.Abbreviation ?? "";
         _desc.Text = s?.Description ?? "";
@@ -378,11 +456,33 @@ internal sealed class ManagerForm : Form
         _confirm.Checked = s?.Confirm ?? false;
         _adapt.Checked = s?.AdaptCase ?? false;
         if (s != null && (s.InsideWords || s.KeepAbbreviation || s.Raw || s.Confirm || s.AdaptCase || !s.KeepEndChar)) _more.Visible = true;
+        _hotkey.Spec = s?.Hotkey ?? "";
+        if (s?.Hotkey.Length > 0) _more.Visible = true;
+        _suppressSwitch = true;
+        _formatted.Checked = s?.IsRich ?? false;
+        _suppressSwitch = false;
+        ShowEditor();
         _text.Text = (s?.Text ?? "").ReplaceLineEndings("\r\n");
+        if (s?.IsRich == true) { try { _rich.Rtf = s.Rtf; } catch { _rich.Text = s.Text; } } else _rich.Clear();
+        foreach (Control c in new Control[] { _abbr, _desc, _folder, _text, _rich, _scope, _apps, _hotkey })
+            if (c is TextBoxBase tb) tb.ReadOnly = _readOnly; else if (c is InputBox ib) ib.Box.ReadOnly = _readOnly; else c.Enabled = !_readOnly;
+        if (_saveBtn != null) _saveBtn.Text = _readOnly ? "Copy to my snippets" : "Save";
+        if (_readOnly) _editorTitle.Text = s!.Abbreviation + "  (team, read-only)";
     }
 
     private void SaveCurrent()
     {
+        if (_readOnly && _current != null)
+        {
+            var copy = _current.Clone();
+            copy.Shared = false; copy.Id = Guid.NewGuid().ToString("N"); copy.History = new(); copy.Uses = 0; copy.LastUsedUtc = null; copy.CreatedUtc = DateTime.UtcNow;
+            Lib.Snippets.Add(copy);
+            _host.Save();
+            _folderFilter.SelectedItem = AllFolders;
+            Edit(copy);
+            RefreshList();
+            return;
+        }
         string abbr = _abbr.Text.Trim();
         if (abbr.Length == 0 || abbr.Any(char.IsWhiteSpace))
         {
@@ -394,7 +494,18 @@ internal sealed class ManagerForm : Form
                 AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes)
             return;
         var s = _current ?? new Snippet();
+        string rtf = _formatted.Checked ? _rich.Rtf ?? "" : "";
+        string text = _formatted.Checked ? _rich.Text : _text.Text.ReplaceLineEndings("\n");
+        string hk = Shortcuts.Normalize(_hotkey.Spec);
+        if (hk.Length > 0 && !Shortcuts.HasModifier(hk)) { MessageBox.Show(this, "A snippet hotkey needs Ctrl, Alt or Shift, so it doesn't block normal typing.", AppInfo.Name); return; }
+        var clash = hk.Length == 0 ? null
+            : Shortcuts.All.Where(d => d.Global && Shortcuts.Get(S, d.Id).Equals(hk, StringComparison.OrdinalIgnoreCase)).Select(d => d.Label)
+                .Concat(Lib.Snippets.Where(x => !ReferenceEquals(x, s) && x.Hotkey.Equals(hk, StringComparison.OrdinalIgnoreCase)).Select(x => "snippet " + x.Abbreviation)).FirstOrDefault();
+        if (clash != null) { MessageBox.Show(this, $"{Shortcuts.Display(hk)} is already used by {clash}. Pick another hotkey.", AppInfo.Name); return; }
+        if (_current != null) SnippetLibrary.RecordVersion(s, abbr, text, rtf, DateTime.UtcNow);
         s.Abbreviation = abbr;
+        s.Rtf = rtf;
+        s.Hotkey = hk;
         s.Description = _desc.Text.Trim();
         s.Instant = _instant.Checked;
         s.CaseSensitive = _case.Checked;
@@ -408,22 +519,96 @@ internal sealed class ManagerForm : Form
         s.Raw = _raw.Checked;
         s.Confirm = _confirm.Checked;
         s.AdaptCase = _adapt.Checked;
-        s.Text = _text.Text.ReplaceLineEndings("\n");
+        s.Text = text;
         if (_current == null) Lib.Snippets.Add(s);
         _current = s;
         _editorTitle.Text = s.Abbreviation;
         _host.Save();
+        RefreshList();
+        var problems = _host.SnippetHotkeyProblems.Where(p => hk.Length > 0 && p.Contains(Shortcuts.Display(hk))).ToList();
+        if (problems.Count > 0) MessageBox.Show(this, string.Join("\n", problems), AppInfo.Name);
+    }
+
+    private bool _suppressSwitch;
+
+    private void ShowEditor()
+    {
+        _richCard.Visible = _richTools.Visible = _formatted.Checked;
+        _text.Visible = !_formatted.Checked;
+    }
+
+    private void SwitchFormatted()
+    {
+        if (_suppressSwitch) return;
+        if (_formatted.Checked) { _rich.Clear(); _rich.Text = _text.Text.Replace("\r\n", "\n"); }
+        else
+        {
+            if (_rich.Rtf != null && _rich.Text.Length > 0 &&
+                MessageBox.Show(this, "Switch to plain text? Bold, colours and other formatting will be removed.", AppInfo.Name, MessageBoxButtons.OKCancel) != DialogResult.OK)
+            { _suppressSwitch = true; _formatted.Checked = true; _suppressSwitch = false; return; }
+            _text.Text = _rich.Text.ReplaceLineEndings("\r\n");
+        }
+        ShowEditor();
+        Editor.Focus();
+    }
+
+    private void ToggleStyle(FontStyle style)
+    {
+        var f = _rich.SelectionFont ?? _rich.Font;
+        _rich.SelectionFont = new Font(f, f.Style ^ style);
+        _rich.Focus();
+    }
+
+    private void ShowHistory()
+    {
+        if (_current is not { Shared: false } s) { MessageBox.Show(this, "Select one of your snippets first.", AppInfo.Name); return; }
+        if (s.History.Count == 0) { MessageBox.Show(this, $"No earlier versions of {s.Abbreviation} yet. A version is kept each time you change and save it (last {SnippetLibrary.HistoryMax}).", AppInfo.Name); return; }
+        using var d = new RestoreDialog($"Earlier versions of {s.Abbreviation}", s.History,
+            o => { var v = (SnippetVersion)o; return v.SavedUtc.ToLocalTime().ToString("g"); },
+            o => { var v = (SnippetVersion)o; return v.Abbreviation + (v.Rtf.Length > 0 ? " · formatted" : ""); },
+            o => ((SnippetVersion)o).Text, "Restore this version", deleteLabel: null);
+        if (d.ShowDialog(this) != DialogResult.OK || d.Chosen is not SnippetVersion v) return;
+        SnippetLibrary.RecordVersion(s, v.Abbreviation, v.Text, v.Rtf, DateTime.UtcNow); // current becomes a version too
+        s.Abbreviation = v.Abbreviation; s.Text = v.Text; s.Rtf = v.Rtf;
+        s.History.Remove(v);
+        _host.Save();
+        Edit(s);
+        RefreshList();
+    }
+
+    private void ShowTrash()
+    {
+        if (Lib.Trash.Count == 0) { MessageBox.Show(this, $"The recycle bin is empty. Deleted snippets stay here for {SnippetLibrary.TrashDays} days.", AppInfo.Name); return; }
+        using var d = new RestoreDialog("Recycle bin", Lib.Trash,
+            o => ((DeletedSnippet)o).Snippet.Abbreviation,
+            o => { var x = (DeletedSnippet)o; return "deleted " + Ago(x.DeletedUtc) + (x.Snippet.Description.Length > 0 ? " · " + x.Snippet.Description : ""); },
+            o => ((DeletedSnippet)o).Snippet.Text, "Restore", deleteLabel: "Empty recycle bin");
+        var r = d.ShowDialog(this);
+        if (r == DialogResult.Abort)
+        {
+            if (MessageBox.Show(this, $"Delete {Lib.Trash.Count} snippets for good? This can't be undone.", AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            Lib.Trash.Clear();
+            _host.Save();
+            return;
+        }
+        if (r != DialogResult.OK || d.Chosen is not DeletedSnippet x) return;
+        Lib.RestoreFromTrash(x);
+        _host.Save();
+        _folderFilter.SelectedItem = AllFolders;
+        Edit(x.Snippet);
         RefreshList();
     }
 
     private void DeleteCurrent()
     {
         if (_current == null) return;
-        if (MessageBox.Show(this, $"Delete \"{_current.Abbreviation}\"?", AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-        Lib.Snippets.Remove(_current);
+        if (_current.Shared) { MessageBox.Show(this, "Team snippets are read-only.", AppInfo.Name); return; }
+        int at = _list.SelectedIndex;
+        Lib.MoveToTrash(_current, DateTime.UtcNow); // no prompt: it can be restored from the recycle bin
         _host.Save();
         Edit(null);
         RefreshList();
+        if (_list.Items.Count > 0) _list.SelectedIndex = Math.Clamp(at, 0, _list.Items.Count - 1);
     }
 
     private void RunWizard()
@@ -443,7 +628,7 @@ internal sealed class ManagerForm : Form
     {
         _clipList.Primary = o => OneLine(((ClipEntry)o).Text);
         _clipList.Secondary = o => { var e = (ClipEntry)o; return (e.App.Length > 0 ? e.App + " · " : "") + Ago(e.CopiedUtc); };
-        _clipList.Badge = o => ((ClipEntry)o).Pinned ? "pinned" : "";
+        _clipList.Badge = o => { var e = (ClipEntry)o; var k = ClipKind.Of(e.Text); return e.Pinned ? (k.Length > 0 ? "pinned · " + k : "pinned") : k; };
         _clipList.SelectedIndexChanged += (_, _) => _clipPreview.Text = (_clipList.SelectedItem as ClipEntry)?.Text.ReplaceLineEndings("\r\n") ?? "";
         _clipList.DoubleClick += (_, _) => CopySelectedClip();
         _clipList.KeyDown += (_, e) =>
@@ -482,7 +667,9 @@ internal sealed class ManagerForm : Form
         rg.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rg.Controls.Add(Theme.Heading("Preview"), 0, 0);
         rg.Controls.Add(preview, 0, 1);
-        rg.Controls.Add(Row(copy, pin, del), 0, 2);
+        var asSnippet = new PillButton("Save as snippet…");
+        asSnippet.Click += (_, _) => { if (_clipList.SelectedItem is ClipEntry c) NewSnippetFromText(c.Text); };
+        rg.Controls.Add(Row(copy, asSnippet, pin, del), 0, 2);
         rg.Controls.Add(Theme.Heading("Clipboard history"), 0, 3);
         rg.Controls.Add(BuildClipboardOptions(), 0, 4);
         right.Controls.Add(rg);
@@ -646,6 +833,29 @@ internal sealed class ManagerForm : Form
                        "Windows running as administrator can't be reached unless Abbrevo also runs as administrator.")));
 
         scroll.Controls.Add(Section("Shortcuts", BuildShortcuts()));
+
+        // Suggestions and team library
+        var suggest = new ToggleSwitch("Suggest snippets for sentences I type often") { Checked = S.SuggestSnippets };
+        suggest.CheckedChanged += (_, _) => { S.SuggestSnippets = suggest.Checked; SettingsChanged(); };
+        var teamPath = new InputBox(placeholder: @"e.g. \\server\share\team-snippets.csv") { Width = LogicalToDeviceUnits(480), Text = S.SharedLibraryPath };
+        var teamBrowse = new PillButton("Browse…");
+        var teamReload = new PillButton("Reload");
+        var teamStatus = Theme.Note(_host.SharedStatus, 640);
+        void ApplyTeam() { S.SharedLibraryPath = teamPath.Text.Trim(); _host.Save(); teamStatus.Text = _host.ReloadShared(); RefreshList(); }
+        teamPath.Box.Leave += (_, _) => { if (teamPath.Text.Trim() != S.SharedLibraryPath) ApplyTeam(); };
+        teamBrowse.Click += (_, _) =>
+        {
+            using var dlg = new OpenFileDialog { Filter = "Snippet files (*.csv;*.txt;*.json)|*.csv;*.txt;*.tsv;*.json|All files|*.*" };
+            if (dlg.ShowDialog(this) == DialogResult.OK) { teamPath.Text = dlg.FileName; ApplyTeam(); }
+        };
+        teamReload.Click += (_, _) => ApplyTeam();
+        scroll.Controls.Add(Section("Suggestions and team library", suggest,
+            Theme.Note($"When you type the same sentence {PhraseTracker.Threshold} times, Abbrevo offers to save it as a snippet. " +
+                       "What you type is only held in memory while Abbrevo runs; it's never saved or sent anywhere. Off by default.", 640),
+            Theme.Caption("TEAM LIBRARY (READ-ONLY, SHARED FILE)"),
+            Row(teamPath, teamBrowse, teamReload), teamStatus,
+            Theme.Note("Point everyone at one CSV, TXT or JSON file (for example on a network share). Its snippets show up as \"team\" and are " +
+                       "re-read when the file changes. Your own snippet with the same abbreviation wins. Export from ⋯ to make one.", 640)));
 
         // Typing
         var keyDelay = new NumericUpDown { Minimum = 0, Maximum = 100, Value = Math.Clamp(S.KeyDelayMs, 0, 100), Width = 80, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body };

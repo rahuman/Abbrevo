@@ -16,7 +16,7 @@ internal sealed class ClipboardPicker : Form
     private readonly ClipboardHistory _clips;
     private readonly Func<AppSettings> _settings;
     private readonly Label _hint;
-    private readonly InputBox _search = new(placeholder: "Search clipboard");
+    private readonly InputBox _search = new(placeholder: "Search  (try link: or email:)");
     private readonly RichList _list = new() { Dock = DockStyle.Fill, MonoPrimary = true, ItemHeight = 46 };
     private IntPtr _target;
 
@@ -38,7 +38,8 @@ internal sealed class ClipboardPicker : Form
         _list.Badge = o =>
         {
             int i = _list.Items.IndexOf(o);
-            var pin = ((ClipEntry)o).Pinned ? "pinned  " : "";
+            var kind = ClipKind.Of(((ClipEntry)o).Text);
+            var pin = (((ClipEntry)o).Pinned ? "pinned  " : "") + (kind.Length > 0 ? kind + "  " : "");
             var qp = Shortcuts.Get(_settings(), Shortcuts.QuickPaste);
             return pin + (i < 9 && qp.Length > 0 ? $"{qp}+{i + 1}" : "");
         };

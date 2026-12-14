@@ -11,7 +11,7 @@ namespace Abbrevo.Win;
 internal sealed class ClipboardMonitor : NativeWindow, IDisposable
 {
     private const int WM_CLIPBOARDUPDATE = 0x031D, WM_HOTKEY = 0x0312;
-    public const int ClipboardHotkey = 0xAB01, MenuHotkey = 0xAB02, PauseHotkey = 0xAB03, ManagerHotkey = 0xAB04;
+    public const int ClipboardHotkey = 0xAB01, MenuHotkey = 0xAB02, PauseHotkey = 0xAB03, ManagerHotkey = 0xAB04, PlainPasteHotkey = 0xAB05, FirstSnippetHotkey = 0xAC00;
     [DllImport("user32.dll", SetLastError = true)] private static extern bool AddClipboardFormatListener(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);

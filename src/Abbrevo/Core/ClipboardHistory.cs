@@ -46,9 +46,20 @@ public sealed class ClipboardHistory
         Changed?.Invoke();
     }
 
-    public IEnumerable<ClipEntry> Search(string query) =>
-        string.IsNullOrWhiteSpace(query) ? _items
-        : _items.Where(e => e.Text.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase));
+    /// <summary>Text search. "link:", "email:", "path:" or "number:" (optionally followed by text) filters by kind.</summary>
+    public IEnumerable<ClipEntry> Search(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return _items;
+        var q = query.Trim();
+        int colon = q.IndexOf(':');
+        if (colon > 0 && q[..colon].ToLowerInvariant() is "link" or "email" or "path" or "number" && !q.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            var kind = q[..colon].ToLowerInvariant();
+            var rest = q[(colon + 1)..].Trim();
+            return _items.Where(e => ClipKind.Of(e.Text) == kind && (rest.Length == 0 || e.Text.Contains(rest, StringComparison.OrdinalIgnoreCase)));
+        }
+        return _items.Where(e => e.Text.Contains(q, StringComparison.OrdinalIgnoreCase));
+    }
 
     private void Trim()
     {

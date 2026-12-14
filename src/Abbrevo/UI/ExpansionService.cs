@@ -13,6 +13,10 @@ internal sealed class ExpansionService
     private readonly Func<AppSettings> _settings;
     private readonly Matcher _matcher;
     public InputMonitor? Monitor { get; set; }
+    /// <summary>All snippets that {snippet:abbr} may refer to.</summary>
+    public Func<IEnumerable<Snippet>> Library { get; set; } = () => Array.Empty<Snippet>();
+    /// <summary>Called after a snippet was inserted (usage stats).</summary>
+    public Action<Snippet>? Used { get; set; }
 
     public ExpansionService(SynchronizationContext ui, Func<AppSettings> settings, Matcher matcher)
     {
@@ -29,9 +33,11 @@ internal sealed class ExpansionService
         Run(() =>
         {
             Focus.Return(target);
+            if (s.IsRich) { if (OutputRich(s, target, 0)) Used?.Invoke(s); return; }
             var text = Prepare(s, target, out int left, out bool cancelled);
             if (cancelled) return;
             Output(text, 0, left);
+            Used?.Invoke(s);
         });
     }
 
@@ -64,6 +70,14 @@ internal sealed class ExpansionService
             snippet = chooser.Chosen!;
         }
 
+        if (snippet.IsRich)
+        {
+            if (snippet.KeepAbbreviation || !OutputRich(snippet, target, r.Backspaces, r.EndChar is char ec && snippet.KeepEndChar ? ec : null))
+            { if (!snippet.KeepAbbreviation) Undo(r, delay); }
+            else Used?.Invoke(snippet);
+            return;
+        }
+
         // 2. Variables, forms and case.
         string text = Prepare(snippet, target, out int left, out bool cancelled);
         if (cancelled) { Undo(r, delay); return; }
@@ -82,6 +96,49 @@ internal sealed class ExpansionService
             if (left > 0) left++;
         }
         Output(text, backspaces, left);
+        Used?.Invoke(snippet);
+    }
+
+    private string? FindText(string abbr) =>
+        Library().FirstOrDefault(x => x.Enabled && x.Abbreviation.Equals(abbr, StringComparison.Ordinal))?.Text
+        ?? Library().FirstOrDefault(x => x.Enabled && x.Abbreviation.Equals(abbr, StringComparison.OrdinalIgnoreCase))?.Text;
+
+    /// <summary>Formatted snippet: fill in fields and variables inside the RTF, then paste it (keeps fonts, bold, links).</summary>
+    private bool OutputRich(Snippet s, IntPtr target, int backspaces, char? endChar = null)
+    {
+        using var rtb = new RichTextBox();
+        try { rtb.Rtf = s.Rtf; } catch { rtb.Text = s.Text; }
+        Dictionary<string, string>? answers = null;
+        var fields = FormParser.Extract(rtb.Text);
+        if (fields.Count > 0)
+        {
+            using var form = new FillInForm(s.Description.Length > 0 ? s.Description : s.Abbreviation, fields);
+            Focus.PlaceNear(form, Focus.CaretOrMouse());
+            bool ok = form.ShowDialog() == DialogResult.OK;
+            Focus.Return(target);
+            if (!ok) return false;
+            answers = form.Answers;
+        }
+        // Replace tokens from the end so earlier positions stay valid. Formatting of each token is kept.
+        var tokens = System.Text.RegularExpressions.Regex.Matches(rtb.Text, @"\{\{|\{[^{}\r\n]+\}").Cast<System.Text.RegularExpressions.Match>().Reverse();
+        foreach (var m in tokens)
+        {
+            string value;
+            if (m.Value == "{{") value = "{";
+            else if (m.Value.StartsWith("{snippet:", StringComparison.OrdinalIgnoreCase))
+                value = FindText(m.Value[9..^1].Trim()) is { } nested ? Keystrokes.Strip(VariableEngine.Expand(nested, ReadClipboardText, DateTime.Now, answers: answers).Text) : m.Value;
+            else value = Keystrokes.Strip(VariableEngine.Expand(m.Value, ReadClipboardText, DateTime.Now, answers: answers).Text);
+            rtb.Select(m.Index, m.Length);
+            rtb.SelectedText = value.Replace("\r\n", "\n");
+        }
+        if (endChar is char e) { rtb.Select(rtb.TextLength, 0); rtb.SelectedText = e == '\r' ? "\n" : e.ToString(); }
+        var cfg = _settings();
+        TextSender.Backspaces(backspaces, Math.Clamp(cfg.KeyDelayMs, 0, 100));
+        var data = new DataObject();
+        data.SetData(DataFormats.Rtf, rtb.Rtf);
+        data.SetText(rtb.Text.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        if (!TryPaste(data)) TextSender.Type(rtb.Text.Replace("\r\n", "\n"), Math.Clamp(cfg.KeyDelayMs, 0, 100)); // clipboard busy: plain text
+        return true;
     }
 
     /// <summary>Expanded text for a snippet. Shows the fill-in form when the snippet has fields.</summary>
@@ -89,8 +146,9 @@ internal sealed class ExpansionService
     {
         left = 0; cancelled = false;
         if (s.Raw) return s.Text;
+        var template = SnippetInliner.Inline(s.Text, FindText);
         Dictionary<string, string>? answers = null;
-        var fields = FormParser.Extract(s.Text);
+        var fields = FormParser.Extract(template);
         if (fields.Count > 0)
         {
             using var form = new FillInForm(s.Description.Length > 0 ? s.Description : s.Abbreviation, fields);
@@ -100,7 +158,7 @@ internal sealed class ExpansionService
             if (!ok) { cancelled = true; return ""; }
             answers = form.Answers;
         }
-        var v = VariableEngine.Expand(s.Text, ReadClipboardText, DateTime.Now, answers: answers);
+        var v = VariableEngine.Expand(template, ReadClipboardText, DateTime.Now, answers: answers);
         left = v.CursorLeft;
         return v.Text;
     }
@@ -117,6 +175,7 @@ internal sealed class ExpansionService
         var cfg = _settings();
         int delay = Math.Clamp(cfg.KeyDelayMs, 0, 100);
         TextSender.Backspaces(backspaces, delay);
+        if (Keystrokes.HasActions(text)) { TextSender.TypeWithActions(text, delay); TextSender.CursorLeft(left, delay); return; }
         bool pasted = cfg.ClipboardThreshold > 0 && text.Length >= cfg.ClipboardThreshold && TryPaste(text);
         if (!pasted) TextSender.Type(text, delay);
         TextSender.CursorLeft(left, delay);
@@ -134,6 +193,13 @@ internal sealed class ExpansionService
     /// </summary>
     private static bool TryPaste(string text)
     {
+        var data = new DataObject();
+        data.SetText(text.Replace("\n", "\r\n"));
+        return TryPaste(data);
+    }
+
+    public static bool TryPaste(DataObject data)
+    {
         string? previous;
         try
         {
@@ -142,8 +208,6 @@ internal sealed class ExpansionService
             if (!hasOnlyText || Clipboard.ContainsImage() || Clipboard.ContainsFileDropList()) return false;
             previous = Clipboard.ContainsText() ? Clipboard.GetText() : null;
 
-            var data = new DataObject();
-            data.SetText(text.Replace("\n", "\r\n"));
             data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[4]));
             data.SetData("CanIncludeInClipboardHistory", new MemoryStream(new byte[4])); // DWORD 0
             data.SetData("CanUploadToCloudClipboard", new MemoryStream(new byte[4]));

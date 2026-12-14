@@ -14,5 +14,12 @@ internal interface IAppHost
     /// <summary>Re-registers one global shortcut (see Shortcuts). Returns a status message.</summary>
     string ApplyHotkey(string id);
     string? BackupNow();
+    /// <summary>Read-only team snippets (shared library file).</summary>
+    IReadOnlyList<Snippet> Shared { get; }
+    string SharedStatus { get; }
+    /// <summary>Reloads the team library now; returns a status line.</summary>
+    string ReloadShared();
+    /// <summary>Problems registering per-snippet hotkeys (clashes, taken by other apps).</summary>
+    IReadOnlyList<string> SnippetHotkeyProblems { get; }
     void Restore(string path);
 }

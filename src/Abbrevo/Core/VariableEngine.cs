@@ -8,6 +8,7 @@ namespace Abbrevo.Core;
 /// Expands {placeholders} in snippet text.
 ///   Dates:   {date} {time} {datetime} {date:FORMAT}  with maths: {date+3d} {date-1w:FORMAT} {date+1m} {time+2h} {date@mon} {date@eom}
 ///   Other:   {clipboard} {cursor} {enter} {tab} {{ (literal brace)
+///   Actions: {key:Ctrl+S} {key:Down 3} {delay:500} {delay:2s}   Nested: {snippet:abbr} (inlined before expanding)
 ///   Forms:   {input:Label} {input:Label=default} {text:Label} {choice:Label=A/B/C} {check:Label=text if ticked} {pickdate:Label=FORMAT}
 /// Form values come from <c>answers</c> (keyed by label). Unknown placeholders are left as typed.
 /// </summary>
@@ -53,6 +54,8 @@ public static partial class VariableEngine
                 "tab" => "\t",
                 "cursor" => "",
                 "input" or "text" or "choice" or "check" or "pickdate" => FormValue(lname, arg, answers),
+                "key" => Keystrokes.KeyToken(arg),
+                "delay" or "wait" => int.TryParse(arg.Trim().TrimEnd('s', 'm'), out int ms) ? Keystrokes.Delay(arg.Trim().EndsWith("ms") || !arg.Trim().EndsWith('s') ? ms : ms * 1000) : null,
                 _ => lookup?.Invoke(token),
             };
             if (value == null) { sb.Append(c); continue; } // unknown: keep literal '{' and continue scanning
@@ -116,6 +119,11 @@ public static partial class VariableEngine
         int n = 0;
         for (int i = 0; i < s.Length; i++)
         {
+            if (s[i] is Keystrokes.KeyStart or Keystrokes.DelayStart)
+            {
+                int end = s[i..].IndexOf(Keystrokes.End);
+                if (end > 0) { i += end; continue; } // key presses and pauses move nothing
+            }
             if (char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1])) i++;
             n++;
         }

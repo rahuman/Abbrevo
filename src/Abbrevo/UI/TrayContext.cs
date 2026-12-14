@@ -19,6 +19,15 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
     private ManagerForm? _manager;
     private ClipboardPicker? _picker;
     private readonly ExpansionService _expander;
+    private List<Snippet> _shared = new();
+    private DateTime _sharedStamp;
+    private string _sharedStatus = "";
+    private readonly Dictionary<int, string> _snippetHotkeys = new();
+    private readonly System.Windows.Forms.Timer _usageSaveTimer = new() { Interval = 5000 };
+    private readonly System.Windows.Forms.Timer _sharedTimer = new() { Interval = 60_000 };
+    private readonly PhraseTracker _phrases = new();
+    private volatile HashSet<string> _knownTexts = new();
+    private string? _pendingSuggestion;
     private bool _menuOpen;
     private bool _backupErrorShown;
     private HashSet<string> _excluded = new(StringComparer.OrdinalIgnoreCase);
@@ -37,6 +46,16 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         _monitor = new InputMonitor(_matcher, expander.OnMatch);
         expander.Monitor = _monitor;
         EnsureUniqueIds();
+        _lib.PurgeTrash(DateTime.UtcNow);
+        expander.Library = () => AllSnippets;
+        expander.Used = RecordUse;
+        _usageSaveTimer.Tick += (_, _) => { _usageSaveTimer.Stop(); try { _store.Save(_lib); } catch { } };
+        _phrases.IsKnown = p => _knownTexts.Contains(p);
+        var ui = SynchronizationContext.Current!;
+        _monitor.PhraseRepeated += p => ui.Post(_ => SuggestSnippet(p), null);
+        LoadShared(force: true);
+        _sharedTimer.Tick += (_, _) => { if (LoadShared(force: false)) ApplyLibrary(); };
+        _sharedTimer.Start();
         ApplyLibrary();
         _monitor.Start();
 
@@ -62,6 +81,7 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
 
         _tray = new NotifyIcon { Icon = _iconOn, Text = AppInfo.Name, ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => ShowManager();
+        _tray.BalloonTipClicked += (_, _) => OnBalloonClicked();
 
         _backupTimer.Tick += (_, _) => ScheduledBackup();
         _backupTimer.Start();
@@ -97,6 +117,7 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         (Shortcuts.Menu, ClipboardMonitor.MenuHotkey, "insert snippets from the tray menu"),
         (Shortcuts.Pause, ClipboardMonitor.PauseHotkey, "pause from the tray menu"),
         (Shortcuts.Manager, ClipboardMonitor.ManagerHotkey, "double-click the tray icon"),
+        (Shortcuts.PlainPaste, ClipboardMonitor.PlainPasteHotkey, "use the clipboard picker"),
     };
 
     /// <summary>(Re)registers one global shortcut; returns a status line for the settings page.</summary>
@@ -115,6 +136,112 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         else if (id == ClipboardMonitor.ClipboardHotkey) ShowPicker();
         else if (id == ClipboardMonitor.PauseHotkey) TogglePause();
         else if (id == ClipboardMonitor.ManagerHotkey) ShowManager();
+        else if (id == ClipboardMonitor.PlainPasteHotkey) PastePlain();
+        else if (_snippetHotkeys.TryGetValue(id, out var sid)) InsertById(sid);
+    }
+
+    // ── Snippets on hotkeys, plain paste, usage ──
+
+    private void InsertById(string id)
+    {
+        if (_monitor.Paused) return;
+        var target = Focus.GetForegroundWindow();
+        var (proc, title) = Focus.Describe(target);
+        var s = Scope.Resolve(AllSnippets, _lib.Settings.Folders).FirstOrDefault(x => x.Id == id);
+        if (s == null || !Scope.Allows(s.AppsMode, s.Apps, proc, title) || _excluded.Contains(proc)) return;
+        _expander.Insert(s, target);
+    }
+
+    private void PastePlain()
+    {
+        try
+        {
+            if (!Clipboard.ContainsText()) return;
+            var data = new DataObject();
+            data.SetText(Clipboard.GetText());
+            Clipboard.SetDataObject(data, copy: true, retryTimes: 5, retryDelay: 50);
+            Thread.Sleep(30);
+            TextSender.Paste();
+        }
+        catch { }
+    }
+
+    private void RecordUse(Snippet used)
+    {
+        var s = _lib.Snippets.FirstOrDefault(x => x.Id == used.Id);
+        if (s == null) return; // team snippet: not counted
+        s.Uses++;
+        s.LastUsedUtc = DateTime.UtcNow;
+        _usageSaveTimer.Stop(); _usageSaveTimer.Start(); // no backup for stats
+    }
+
+    // ── Team library ──
+
+    public IReadOnlyList<Snippet> Shared => _shared;
+    public string SharedStatus => _sharedStatus;
+
+    /// <summary>Personal snippets plus team snippets whose abbreviation you haven't overridden.</summary>
+    private IEnumerable<Snippet> AllSnippets
+    {
+        get
+        {
+            var mine = _lib.Snippets.Select(s => s.Abbreviation).ToHashSet(StringComparer.Ordinal);
+            return _lib.Snippets.Concat(_shared.Where(s => !mine.Contains(s.Abbreviation)));
+        }
+    }
+
+    /// <summary>Reads the team file if it changed. Returns true when the list changed.</summary>
+    private bool LoadShared(bool force)
+    {
+        var path = Environment.ExpandEnvironmentVariables(_lib.Settings.SharedLibraryPath.Trim());
+        if (path.Length == 0)
+        {
+            bool had = _shared.Count > 0;
+            _shared = new(); _sharedStatus = ""; _sharedStamp = default;
+            return had;
+        }
+        try
+        {
+            var stamp = File.GetLastWriteTimeUtc(path);
+            if (!File.Exists(path)) { _sharedStatus = "Can't find the team library file."; return false; }
+            if (!force && stamp == _sharedStamp) return false;
+            List<Snippet> items;
+            var raw = File.ReadAllText(path);
+            items = raw.TrimStart().StartsWith('{') // a whole Abbrevo library (unencrypted) or a plain snippet list
+                ? System.Text.Json.JsonSerializer.Deserialize<SnippetLibrary>(raw)?.Snippets ?? new()
+                : SnippetIO.Import(path);
+            foreach (var s in items) { s.Shared = true; s.Id = "team:" + s.Abbreviation + ":" + s.Folder; }
+            _shared = items.Where(s => s.Abbreviation.Length > 0).ToList();
+            _sharedStamp = stamp;
+            _sharedStatus = $"{_shared.Count} team snippets, updated {stamp.ToLocalTime():g}.";
+            return true;
+        }
+        catch (Exception ex) { _sharedStatus = "Can't read the team library: " + ex.Message; return false; }
+    }
+
+    public string ReloadShared()
+    {
+        LoadShared(force: true);
+        ApplyLibrary();
+        return _sharedStatus;
+    }
+
+    // ── Suggestions ──
+
+    private void SuggestSnippet(string phrase)
+    {
+        if (!_lib.Settings.SuggestSnippets) return;
+        _pendingSuggestion = phrase;
+        var shown = phrase.Length > 60 ? phrase[..60] + "…" : phrase;
+        _tray.ShowBalloonTip(8000, "Make this a snippet?", $"You've typed \"{shown}\" {PhraseTracker.Threshold} times. Click to save it as a snippet.", ToolTipIcon.Info);
+    }
+
+    private void OnBalloonClicked()
+    {
+        if (_pendingSuggestion is not { } p) return;
+        _pendingSuggestion = null;
+        ShowManager();
+        _manager?.NewSnippetFromText(p);
     }
 
     // ── Snippet menu ──
@@ -125,7 +252,7 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         var target = Focus.GetForegroundWindow();
         var (proc, title) = Focus.Describe(target);
         if (proc.Equals(System.Diagnostics.Process.GetCurrentProcess().ProcessName, StringComparison.OrdinalIgnoreCase)) target = IntPtr.Zero;
-        var list = Scope.Resolve(_lib.Snippets, _lib.Settings.Folders)
+        var list = Scope.Resolve(AllSnippets, _lib.Settings.Folders)
             .Where(s => target == IntPtr.Zero || Scope.Allows(s.AppsMode, s.Apps, proc, title)).ToList();
         _menuOpen = true;
         try
@@ -241,9 +368,35 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
 
     private void ApplyLibrary()
     {
-        _matcher.Configure(Scope.Resolve(_lib.Snippets, _lib.Settings.Folders), _lib.Settings.EndChars);
+        var resolved = Scope.Resolve(AllSnippets, _lib.Settings.Folders);
+        _matcher.Configure(resolved, _lib.Settings.EndChars);
+        _knownTexts = _lib.Snippets.Select(s => s.Text.Trim()).ToHashSet();
+        _monitor.Phrases = _lib.Settings.SuggestSnippets ? _phrases : null;
+        if (!_lib.Settings.SuggestSnippets) _phrases.Forget();
+        RegisterSnippetHotkeys(resolved);
         _monitor.SetExcludedApps(_lib.Settings.ExcludedApps);
         _excluded = new HashSet<string>(_lib.Settings.ExcludedApps.Select(n => n.Trim().Replace(".exe", "", StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase);
+    }
+
+    private readonly List<string> _hotkeyProblems = new();
+    public IReadOnlyList<string> SnippetHotkeyProblems => _hotkeyProblems;
+
+    private void RegisterSnippetHotkeys(List<Snippet> resolved)
+    {
+        foreach (var id in _snippetHotkeys.Keys) _clipMonitor.SetHotkey(id, "");
+        _snippetHotkeys.Clear();
+        _hotkeyProblems.Clear();
+        var globals = Globals.Select(g => Shortcuts.Get(_lib.Settings, g.Id)).Where(x => x.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int next = ClipboardMonitor.FirstSnippetHotkey;
+        foreach (var s in resolved.Where(s => s.Hotkey.Length > 0).GroupBy(s => Shortcuts.Normalize(s.Hotkey), StringComparer.OrdinalIgnoreCase))
+        {
+            var first = s.First();
+            if (s.Count() > 1) _hotkeyProblems.Add($"{Shortcuts.Display(s.Key)} is set on {s.Count()} snippets; only {first.Abbreviation} gets it.");
+            if (globals.Contains(s.Key)) { _hotkeyProblems.Add($"{Shortcuts.Display(s.Key)} on {first.Abbreviation} clashes with an Abbrevo shortcut."); continue; }
+            if (!Shortcuts.HasModifier(s.Key) || next > 0xBFFF) continue;
+            if (_clipMonitor.SetHotkey(next, s.Key)) _snippetHotkeys[next++] = first.Id;
+            else _hotkeyProblems.Add($"{Shortcuts.Display(s.Key)} on {first.Abbreviation} is taken by another app.");
+        }
     }
 
     public void Save() => SaveCore(backup: true);
@@ -284,6 +437,8 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
     {
         _clipSaveTimer.Stop();
         SaveClips();
+        if (_usageSaveTimer.Enabled) { _usageSaveTimer.Stop(); try { _store.Save(_lib); } catch { } }
+        _sharedTimer.Dispose();
         _backupTimer.Dispose();
         _monitor.Dispose();
         _clipMonitor.Dispose();

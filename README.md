@@ -33,6 +33,8 @@ Type an abbreviation, then an ending key (space, Enter, Tab, `. , ; : ! ? ) ] } 
 | `{date@mon}` … `{date@sun}`, `{date@som}` `{date@eom}` | Next weekday, start/end of month |
 | `{input:Name}` `{input:Name=default}` `{text:Message}` | Ask for text before expanding (fill-in form) |
 | `{choice:Size=S/M/L}` `{check:Urgent=URGENT: }` `{pickdate:Due=d MMM}` | List, tick box, date picker |
+| `{key:Ctrl+S}` `{key:Down 3}` `{delay:500}` `{delay:2s}` | Press keys, pause (typed, never pasted) |
+| `{snippet:sig}` | Insert another snippet (nested up to 5 deep) |
 | `{{` | Literal `{` |
 
 **Same abbreviation twice?** You pick which one with 1–9 when you type it.
@@ -44,6 +46,22 @@ match your capitals (`brb` / `Brb` / `BRB`), ask before expanding, plain text (n
 (e.g. `outlook`, `Gmail`), so one abbreviation can mean different things in different apps.
 
 **Search and insert** (Ctrl+Alt+Space by default): a searchable list of the snippets that work in the current app.
+
+**Formatted snippets**: switch on *Formatted* above the text for bold, italic, underline, colours, bullets and links.
+They are pasted with formatting (plain text where the app doesn't support it); variables and fill-in fields still work.
+
+**Hotkey per snippet** (More options): insert a snippet from any app with its own key combo.
+
+**Tidy up**: the folder filter has *Most used*, *Not used in 90 days* and *Duplicates*. Usage counts stay on this PC.
+
+**Undo mistakes**: deleted snippets go to the recycle bin for 30 days, and the last 10 versions of each snippet are kept
+(⋯ → Recycle bin / Version history).
+
+**Team library** (Settings): point Abbrevo at a shared read-only CSV/TXT/JSON file, e.g. on a network share.
+Team snippets are marked "team", reload when the file changes, and your own snippet with the same abbreviation wins.
+
+**Suggestions** (Settings, off by default): when you type the same sentence 3 times, Abbrevo offers to make it a snippet.
+Typed text is held only in memory and never saved.
 
 **Import / export** under ⋯: CSV, JSON, or a text file with one `abbreviation<Tab>text` (or `abbr = text`) per line.
 Print or save the list as a web page.
@@ -64,7 +82,9 @@ Abbrevo keeps a history of text you copy. Press **Ctrl+Alt+V** (configurable) in
 | Ctrl+Delete | Remove |
 | Esc | Close |
 
-(Default keys shown; quick paste, pin and remove can be changed.)
+(Default keys shown; quick paste, pin and remove can be changed.) Each item is tagged *link*, *email*, *path* or *number*;
+search `link:` or `email:` to filter. **Save as snippet…** turns a clip into a snippet.
+**Ctrl+Alt+Shift+V** pastes the clipboard as plain text in any app.
 
 ## Shortcuts
 Settings → Shortcuts: click a shortcut and press the new keys, turn it off, or reset it. Abbrevo warns about clashes.

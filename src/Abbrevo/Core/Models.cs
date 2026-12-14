@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Abbrevo.Core;
 
 public sealed class Snippet
@@ -33,7 +35,35 @@ public sealed class Snippet
     /// <summary>Match any case and mirror it: brb → be right back, Brb → Be right back, BRB → BE RIGHT BACK.</summary>
     public bool AdaptCase { get; set; }
 
+    /// <summary>Global hotkey that inserts this snippet, e.g. "Ctrl+Alt+1". Empty = none.</summary>
+    public string Hotkey { get; set; } = "";
+    /// <summary>Formatted version (RTF). Empty = plain text snippet. Text holds the plain-text equivalent.</summary>
+    public string Rtf { get; set; } = "";
+    public int Uses { get; set; }
+    public DateTime? LastUsedUtc { get; set; }
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+    /// <summary>Earlier versions, newest first (capped).</summary>
+    public List<SnippetVersion> History { get; set; } = new();
+    /// <summary>Comes from the shared team library: read-only, never saved to the personal file.</summary>
+    [JsonIgnore] public bool Shared { get; set; }
+
+    public bool IsRich => Rtf.Length > 0;
+
     public Snippet Clone() => (Snippet)MemberwiseClone();
+}
+
+public sealed class SnippetVersion
+{
+    public DateTime SavedUtc { get; set; }
+    public string Abbreviation { get; set; } = "";
+    public string Text { get; set; } = "";
+    public string Rtf { get; set; } = "";
+}
+
+public sealed class DeletedSnippet
+{
+    public DateTime DeletedUtc { get; set; }
+    public Snippet Snippet { get; set; } = new();
 }
 
 public enum AppsMode { Inherit, All, Only, Except }
@@ -69,6 +99,10 @@ public sealed class AppSettings
     public string MenuHotkey { get; set; } = "Ctrl+Alt+Space";
     /// <summary>Changed shortcuts by id (see Shortcuts.All); missing = default, "" = off.</summary>
     public Dictionary<string, string> Shortcuts { get; set; } = new();
+    /// <summary>Notice phrases typed again and again and offer to make them snippets. Off by default; memory only.</summary>
+    public bool SuggestSnippets { get; set; }
+    /// <summary>Read-only team library (.json or .csv), e.g. on a network share. Empty = none.</summary>
+    public string SharedLibraryPath { get; set; } = "";
     /// <summary>Per-folder on/off and app rules.</summary>
     public List<FolderOptions> Folders { get; set; } = new();
 
@@ -89,6 +123,32 @@ public sealed class SnippetLibrary
     public int Version { get; set; } = 1;
     public AppSettings Settings { get; set; } = new();
     public List<Snippet> Snippets { get; set; } = new();
+    /// <summary>Recycle bin: deleted snippets, kept for TrashDays.</summary>
+    public List<DeletedSnippet> Trash { get; set; } = new();
+    public const int TrashDays = 30, HistoryMax = 10;
+
+    public void MoveToTrash(Snippet s, DateTime nowUtc)
+    {
+        if (!Snippets.Remove(s)) return;
+        Trash.Insert(0, new DeletedSnippet { DeletedUtc = nowUtc, Snippet = s });
+    }
+
+    public void RestoreFromTrash(DeletedSnippet d)
+    {
+        if (!Trash.Remove(d)) return;
+        Snippets.Add(d.Snippet);
+    }
+
+    public void PurgeTrash(DateTime nowUtc) => Trash.RemoveAll(d => nowUtc - d.DeletedUtc > TimeSpan.FromDays(TrashDays));
+
+    /// <summary>Call before changing a snippet: keeps the old version when the content changes.</summary>
+    public static void RecordVersion(Snippet s, string newAbbr, string newText, string newRtf, DateTime nowUtc)
+    {
+        if (s.Abbreviation == newAbbr && s.Text == newText && s.Rtf == newRtf) return;
+        if (s.Text.Length == 0 && s.Abbreviation.Length == 0) return; // brand new
+        s.History.Insert(0, new SnippetVersion { SavedUtc = nowUtc, Abbreviation = s.Abbreviation, Text = s.Text, Rtf = s.Rtf });
+        if (s.History.Count > HistoryMax) s.History.RemoveRange(HistoryMax, s.History.Count - HistoryMax);
+    }
 
     public static SnippetLibrary CreateDefault() => new()
     {
