@@ -47,6 +47,19 @@ internal static class Theme
         return Canvas;
     }
 
+    /// <summary>
+    /// Give see-through controls the solid colour behind them. Transparent WinForms controls make their parent
+    /// repaint once per control, which is what makes page switches feel slow. Looks identical.
+    /// </summary>
+    public static void Solidify(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c.BackColor.A < 255) c.BackColor = BackOf(c);
+            Solidify(c);
+        }
+    }
+
     public static GraphicsPath Rounded(RectangleF r, float radius)
     {
         var p = new GraphicsPath();

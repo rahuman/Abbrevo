@@ -93,6 +93,7 @@ internal sealed class ManagerForm : Form
         WindowSettings.Restore(this, out _);
         Load += (_, _) =>
         {
+            foreach (var p in _pages) { Theme.Solidify(p); CreateHandles(p); }
             RefreshList();
             if (_list.Items.Count > 0) _list.SelectedIndex = 0; else Edit(null);
             RefreshClips();
@@ -124,9 +125,36 @@ internal sealed class ManagerForm : Form
 
     public void ShowClipboardTab() => _tabs.SelectedIndex = 1;
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool RedrawWindow(IntPtr h, IntPtr rc, IntPtr rgn, uint flags);
+
+    /// <summary>
+    /// Swap pages with drawing frozen, then paint once. Without this every rounded control repaints
+    /// (and transparent labels repaint their parents) one by one while the page appears.
+    /// </summary>
     private void ShowPage(int i)
     {
-        for (int p = 0; p < _pages.Length; p++) _pages[p].Visible = p == i;
+        if (!_content.IsHandleCreated) { for (int p = 0; p < _pages.Length; p++) _pages[p].Visible = p == i; return; }
+        SendMessage(_content.Handle, 0x000B /* WM_SETREDRAW */, IntPtr.Zero, IntPtr.Zero);
+        try
+        {
+            _content.SuspendLayout();
+            _pages[i].Visible = true;
+            for (int p = 0; p < _pages.Length; p++) if (p != i) _pages[p].Visible = false;
+            _content.ResumeLayout(true);
+        }
+        finally
+        {
+            SendMessage(_content.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+            RedrawWindow(_content.Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100); // INVALIDATE|ERASE|ALLCHILDREN|UPDATENOW
+        }
+    }
+
+    /// <summary>Create every page's window handles up front so the first switch to a tab isn't slow.</summary>
+    private static void CreateHandles(Control c)
+    {
+        _ = c.Handle;
+        foreach (Control child in c.Controls) CreateHandles(child);
     }
 
     private void SettingsChanged() { _settingsDebounce.Stop(); _settingsDebounce.Start(); }
