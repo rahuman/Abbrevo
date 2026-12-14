@@ -1,0 +1,78 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: No network code
+        shell: bash
+        run: |
+          if grep -rnE "System\.Net|HttpClient|WebClient|Socket" --include=*.cs --exclude-dir=obj --exclude-dir=bin src/; then
+            echo "::error::Network APIs are not allowed in Abbrevo"; exit 1
+          fi
+
+      - name: No network references in the build
+        shell: bash
+        run: |
+          dotnet build src/Abbrevo -c Release
+          if grep -rn "System.Net" src/Abbrevo/obj --include=*.g.cs; then
+            echo "::error::A generated file imports System.Net"; exit 1
+          fi
+
+      - name: Test
+        run: dotnet test tests/Abbrevo.Tests -c Release
+
+      - name: Publish
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF_TYPE" == tag ]] || v="0.0.0-ci"
+          dotnet publish src/Abbrevo -c Release -o out/small -p:Version=$v
+          dotnet publish src/Abbrevo -c Release -o out/standalone -p:Version=$v \
+            --self-contained -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          mkdir dist
+          7z a dist/Abbrevo-win-x64.zip ./out/small/Abbrevo.exe README.md LICENSE.md COMMERCIAL.md
+          7z a dist/Abbrevo-win-x64-standalone.zip ./out/standalone/Abbrevo.exe README.md LICENSE.md COMMERCIAL.md
+          cd dist && sha256sum *.zip > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Abbrevo
+          path: dist/
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Abbrevo
+          path: dist
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Works whether the tag was pushed or the release was drafted in the GitHub UI first.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Abbrevo $GITHUB_REF_NAME" --generate-notes
+          fi

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <AssemblyName>Abbrevo</AssemblyName>
+    <RootNamespace>Abbrevo</RootNamespace>
+    <Version>0.3.0</Version>
+    <Product>Abbrevo</Product>
+    <Description>Lightweight, private text expander for Windows.</Description>
+    <Copyright>Copyright (c) 2026 rahuman. PolyForm Noncommercial 1.0.0; commercial use requires permission.</Copyright>
+    <ApplicationIcon>../../assets/abbrevo.ico</ApplicationIcon>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- No telemetry, no network. ImplicitUsings is off because it adds System.Net.Http. -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <!-- Plain SDK + framework reference: builds on Windows and on Linux SDKs that lack the WindowsDesktop SDK. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+    <EmbeddedResource Include="../../assets/abbrevo.ico" LogicalName="abbrevo.ico" />
+    <EmbeddedResource Include="../../assets/abbrevo-paused.ico" LogicalName="abbrevo-paused.ico" />
+    <Using Include="System" />
+    <Using Include="System.Collections.Generic" />
+    <Using Include="System.IO" />
+    <Using Include="System.Linq" />
+    <Using Include="System.Threading" />
+    <Using Include="System.Drawing" />
+    <Using Include="System.Windows.Forms" />
+  </ItemGroup>
+</Project>
