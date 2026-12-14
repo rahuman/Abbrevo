@@ -64,6 +64,30 @@ internal sealed class InputMonitor : IDisposable
         if (error != null) throw error;
     }
 
+    /// <summary>Opt-in word completer (null = off). Used only on the hook thread.</summary>
+    public WordCompleter? Completer { get; set; }
+    /// <summary>Key that accepts a completion (default Tab, no modifiers).</summary>
+    public int AcceptVk { get; set; } = 0x09;
+    public bool AcceptCtrl { get; set; }
+    public bool AcceptAlt { get; set; }
+    public bool AcceptShift { get; set; }
+    /// <summary>Raised on the hook thread with the suggested whole word, or null to hide it.</summary>
+    public event Action<string?>? CompletionChanged;
+    /// <summary>Raised on the hook thread with the letters to insert.</summary>
+    public event Action<string>? CompletionAccepted;
+
+    private void FeedTrackers(char c)
+    {
+        if (Phrases?.Feed(c) is { } phrase) PhraseRepeated?.Invoke(phrase);
+        if (Completer is { } w && w.Feed(c)) CompletionChanged?.Invoke(w.Word);
+    }
+
+    private void ResetTrackers()
+    {
+        Phrases?.Reset();
+        if (Completer is { } w && w.Reset()) CompletionChanged?.Invoke(null);
+    }
+
     /// <summary>Opt-in phrase tracker (null = off). Used only on the hook thread.</summary>
     public PhraseTracker? Phrases { get; set; }
     /// <summary>Raised on the hook thread when a phrase was typed often enough to suggest it.</summary>
@@ -80,7 +104,7 @@ internal sealed class InputMonitor : IDisposable
         if (nCode >= 0)
         {
             int m = (int)wParam;
-            if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN) { _matcher.Reset(); Phrases?.Reset(); } // caret may have moved
+            if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN) { _matcher.Reset(); ResetTrackers(); } // caret may have moved
         }
         return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
     }
@@ -111,11 +135,20 @@ internal sealed class InputMonitor : IDisposable
         if (Busy) { _matcher.Reset(); return false; }
 
         var fg = GetForegroundWindow();
-        if (fg != _lastFg) { _lastFg = fg; _matcher.Reset(); Phrases?.Reset(); _fgExcluded = IsExcluded(fg); }
+        if (fg != _lastFg) { _lastFg = fg; _matcher.Reset(); ResetTrackers(); _fgExcluded = IsExcluded(fg); }
         _matcher.Title = WindowTitle(fg); // browser tabs change the title without changing the window
         if (_fgExcluded) return false;
 
         int vk = (int)k.vkCode;
+        // Accept a word completion (Tab by default): swallow the key and insert the rest of the word.
+        if (Completer?.Suggestion is { } rest && vk == AcceptVk && Down(VK_CONTROL) == AcceptCtrl && Down(VK_MENU) == AcceptAlt && Down(VK_SHIFT) == AcceptShift)
+        {
+            Completer.Accepted();
+            CompletionChanged?.Invoke(null);
+            Busy = true;
+            CompletionAccepted?.Invoke(rest);
+            return true;
+        }
         switch (vk)
         {
             case VK_SHIFT or VK_LSHIFT or VK_RSHIFT or VK_CONTROL or VK_LCONTROL or VK_RCONTROL
@@ -124,12 +157,12 @@ internal sealed class InputMonitor : IDisposable
             case VK_LWIN or VK_RWIN:
                 _matcher.Reset(); return false;
             case VK_BACK:
-                _matcher.Backspace(); Phrases?.Feed('\b'); return false;
+                _matcher.Backspace(); FeedTrackers('\b'); return false;
         }
 
         bool ctrl = Down(VK_CONTROL), alt = Down(VK_MENU);
         bool altGr = Down(VK_RMENU) && ctrl; // AltGr = Ctrl+RightAlt on many layouts: still typing
-        if ((ctrl || alt) && !altGr || Down(VK_LWIN) || Down(VK_RWIN)) { _matcher.Reset(); Phrases?.Reset(); return false; }
+        if ((ctrl || alt) && !altGr || Down(VK_LWIN) || Down(VK_RWIN)) { _matcher.Reset(); ResetTrackers(); return false; }
 
         // Translate to characters using the foreground window's layout.
         Array.Clear(_state);
@@ -141,11 +174,11 @@ internal sealed class InputMonitor : IDisposable
         // flags 0x4: do not change kernel keyboard state, so dead keys (´ + e = é) keep working.
         int n = ToUnicodeEx(k.vkCode, k.scanCode, _state, _chars, 8, 0x4, hkl);
         if (n < 0) return false;                  // dead key: wait for the next key
-        if (n == 0) { _matcher.Reset(); Phrases?.Reset(); return false; } // arrows, Home, Delete, F-keys...: caret moved
+        if (n == 0) { _matcher.Reset(); ResetTrackers(); return false; } // arrows, Home, Delete, F-keys...: caret moved
 
         for (int i = 0; i < n && i < _chars.Length; i++)
         {
-            if (Phrases?.Feed(_chars[i]) is { } phrase) PhraseRepeated?.Invoke(phrase);
+            FeedTrackers(_chars[i]);
             var match = _matcher.Feed(_chars[i]);
             if (match is { } r)
             {

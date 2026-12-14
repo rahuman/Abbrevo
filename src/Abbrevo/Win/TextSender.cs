@@ -36,7 +36,7 @@ internal static class TextSender
     }
 
     /// <summary>Types text that may contain {key:…} presses and {delay:…} pauses.</summary>
-    public static void TypeWithActions(string text, int delayMs)
+    public static void TypeWithActions(string text, int delayMs, Action<string>? run = null)
     {
         foreach (var part in Abbrevo.Core.Keystrokes.Split(text))
         {
@@ -45,6 +45,9 @@ internal static class TextSender
                 case Abbrevo.Core.Keystrokes.PartKind.Text: Type(part.Value, delayMs); break;
                 case Abbrevo.Core.Keystrokes.PartKind.Delay:
                     if (int.TryParse(part.Value, out int ms)) Thread.Sleep(Math.Clamp(ms, 0, 10000));
+                    break;
+                case Abbrevo.Core.Keystrokes.PartKind.Run:
+                    run?.Invoke(part.Value);
                     break;
                 case Abbrevo.Core.Keystrokes.PartKind.Key:
                     for (int i = 0; i < Math.Clamp(part.Repeat, 1, 100); i++) Chord(part.Value, Math.Max(delayMs, 10));

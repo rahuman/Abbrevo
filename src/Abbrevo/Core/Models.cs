@@ -99,6 +99,12 @@ public sealed class AppSettings
     public string MenuHotkey { get; set; } = "Ctrl+Alt+Space";
     /// <summary>Changed shortcuts by id (see Shortcuts.All); missing = default, "" = off.</summary>
     public Dictionary<string, string> Shortcuts { get; set; } = new();
+    /// <summary>Launches the user allowed without asking again: "snippetId\ntarget".</summary>
+    public List<string> TrustedLaunches { get; set; } = new();
+    /// <summary>Fix common typos (built-in list). Off by default.</summary>
+    public bool Autocorrect { get; set; }
+    /// <summary>Offer to finish long words you've typed before (learned in memory only). Off by default.</summary>
+    public bool WordComplete { get; set; }
     /// <summary>Notice phrases typed again and again and offer to make them snippets. Off by default; memory only.</summary>
     public bool SuggestSnippets { get; set; }
     /// <summary>Read-only team library (.json or .csv), e.g. on a network share. Empty = none.</summary>

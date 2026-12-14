@@ -11,10 +11,18 @@ A lightweight, private **text expander and clipboard manager for Windows**. Type
 
 ## Install
 Download from **Releases**:
-- `Abbrevo-win-x64.zip`: small, needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (x64)
-- `Abbrevo-win-x64-standalone.zip`: larger, needs nothing else
+- `Abbrevo-<version>-setup.exe` (recommended): asks whether to install **just for you** (no admin rights,
+  `%LOCALAPPDATA%\Programs\Abbrevo`) or **for everyone** on the PC (Program Files, needs admin), lets you pick the folder,
+  and adds Start menu and optional desktop shortcuts and start-with-Windows for that same choice. Running a newer setup
+  upgrades in place: it closes Abbrevo, keeps your folder, choices, snippets and settings, and starts it again.
+  Uninstall from Windows Settings → Apps; your snippets stay in `%APPDATA%\Abbrevo`.
+- `Abbrevo-win-x64.zip`: small portable exe, needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (x64)
+- `Abbrevo-win-x64-standalone.zip`: larger portable exe, needs nothing else
 
-Unzip and run `Abbrevo.exe`. The quill icon appears in the tray; double-click it to manage snippets.
+**Portable mode**: put an empty file named `portable` next to `Abbrevo.exe` (e.g. on a USB stick) and all data and
+backups are kept in `Data` and `Backups` folders beside it instead of your Windows profile.
+
+From a zip: unzip and run `Abbrevo.exe`. The quill icon appears in the tray; double-click it to manage snippets.
 Windows SmartScreen may warn because the exe isn't code-signed: *More info → Run anyway*. Check the download against `SHA256SUMS.txt`.
 
 ## Use
@@ -35,6 +43,9 @@ Type an abbreviation, then an ending key (space, Enter, Tab, `. , ; : ! ? ) ] } 
 | `{choice:Size=S/M/L}` `{check:Urgent=URGENT: }` `{pickdate:Due=d MMM}` | List, tick box, date picker |
 | `{key:Ctrl+S}` `{key:Down 3}` `{delay:500}` `{delay:2s}` | Press keys, pause (typed, never pasted) |
 | `{snippet:sig}` | Insert another snippet (nested up to 5 deep) |
+| `{calc:12*3+1}` `{calc:100/3\|0.00}` | Calculator: `+ - * / % ^ ( )`, optional format |
+| `{random:1-100}` `{random:yes\|no\|maybe}` | Random number or pick |
+| `{open:https://example.com}` `{run:notepad.exe\|notes.txt}` | Open a web page, file, folder or program (asks first) |
 | `{{` | Literal `{` |
 
 **Same abbreviation twice?** You pick which one with 1–9 when you type it.
@@ -62,6 +73,12 @@ Team snippets are marked "team", reload when the file changes, and your own snip
 
 **Suggestions** (Settings, off by default): when you type the same sentence 3 times, Abbrevo offers to make it a snippet.
 Typed text is held only in memory and never saved.
+
+**Typing helpers** (Settings, all off by default): fix about 150 common typos (`teh` → `the`, keeps your capitals),
+and finish long words you've typed before (a small hint shows the word; press Tab to accept, changeable under Shortcuts).
+
+**Launching** (`{open:…}`, `{run:…}`): Abbrevo always asks before opening anything, showing exactly what will open.
+Tick *Don't ask again* to trust that snippet; changing what it opens asks again.
 
 **Import / export** under ⋯: CSV, JSON, or a text file with one `abbreviation<Tab>text` (or `abbr = text`) per line.
 Print or save the list as a web page.
@@ -106,7 +123,7 @@ Abbrevo is per-user and per-session, so it works on shared PCs and Remote Deskto
 - Each signed-in user runs their own copy (one per session); users never see each other's snippets.
 - Snippets, settings and window layout live in the user's `%APPDATA%\Abbrevo` (roams with roaming profiles / FSLogix). DPAPI encryption also follows the user.
 - Backups go to the user's own Documents folder by default. Avoid pointing them at a shared folder unless encryption is on.
-- No admin rights, services or drivers. Admins can place `Abbrevo.exe` in a read-only location such as `C:\Program Files\Abbrevo`; it never writes next to the exe. Each user ticks *Start with Windows* (per-user `HKCU\...\Run`), or an admin adds it to `HKLM\...\Run` for everyone.
+- No services or drivers. Admins can run the setup **for everyone** (Program Files, Start menu for all users, optional start-with-Windows for everyone via `HKLM\...\Run`), or place `Abbrevo.exe` in any read-only folder; it never writes next to the exe (unless portable mode is on). Without that, each user ticks *Start with Windows* (per-user `HKCU\...\Run`).
 - Works inside an RDP/Citrix session. Install it on the machine where you type into the apps (the remote host for published desktops; on your local PC it would only expand into local apps).
 
 ## Command-line terminals

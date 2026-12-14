@@ -9,15 +9,20 @@ namespace Abbrevo.Core;
 /// </summary>
 public static class Keystrokes
 {
-    public const char KeyStart = '', DelayStart = '', End = '';
+    public const char KeyStart = '\uF8F0', DelayStart = '\uF8F2', RunStart = '\uF8F3', End = '\uF8F1';
 
-    public enum PartKind { Text, Key, Delay }
+    public enum PartKind { Text, Key, Delay, Run }
     public readonly record struct Part(PartKind Kind, string Value, int Repeat = 1);
 
     public static string Key(string spec) => KeyStart + spec + End;
     public static string Delay(int ms) => DelayStart + Math.Clamp(ms, 0, 10000).ToString(System.Globalization.CultureInfo.InvariantCulture) + End;
 
-    public static bool HasActions(string s) => s.IndexOf(KeyStart) >= 0 || s.IndexOf(DelayStart) >= 0;
+    public static bool HasActions(string s) => s.IndexOfAny(new[] { KeyStart, DelayStart, RunStart }) >= 0;
+
+    /// <summary>{run:target} / {open:target}: open a program, file, folder or web address (asks first).</summary>
+    public static string? RunToken(string arg) => arg.Trim().Length == 0 ? null : RunStart + arg.Trim() + End;
+
+    public static IEnumerable<string> RunTargets(string s) => Split(s).Where(p => p.Kind == PartKind.Run).Select(p => p.Value);
 
     /// <summary>{key:Ctrl+S}, {key:Down 3} (pressed 3 times). Returns the marker, or null if invalid.</summary>
     public static string? KeyToken(string arg)
@@ -38,13 +43,14 @@ public static class Keystrokes
         for (int i = 0; i < s.Length; i++)
         {
             char c = s[i];
-            if (c is KeyStart or DelayStart)
+            if (c is KeyStart or DelayStart or RunStart)
             {
                 int end = s.IndexOf(End, i + 1);
                 if (end < 0) { sb.Append(c); continue; }
                 if (sb.Length > 0) { parts.Add(new(PartKind.Text, sb.ToString())); sb.Clear(); }
                 var body = s.Substring(i + 1, end - i - 1);
                 if (c == DelayStart) parts.Add(new(PartKind.Delay, body));
+                else if (c == RunStart) parts.Add(new(PartKind.Run, body));
                 else
                 {
                     int repeat = 1, sp = body.LastIndexOf(' ');

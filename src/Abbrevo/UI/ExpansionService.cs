@@ -17,6 +17,8 @@ internal sealed class ExpansionService
     public Func<IEnumerable<Snippet>> Library { get; set; } = () => Array.Empty<Snippet>();
     /// <summary>Called after a snippet was inserted (usage stats).</summary>
     public Action<Snippet>? Used { get; set; }
+    /// <summary>Saves settings (after the user trusts a launch).</summary>
+    public Action? SaveSettings { get; set; }
 
     public ExpansionService(SynchronizationContext ui, Func<AppSettings> settings, Matcher matcher)
     {
@@ -35,11 +37,14 @@ internal sealed class ExpansionService
             Focus.Return(target);
             if (s.IsRich) { if (OutputRich(s, target, 0)) Used?.Invoke(s); return; }
             var text = Prepare(s, target, out int left, out bool cancelled);
-            if (cancelled) return;
+            if (cancelled || !ConfirmLaunches(s, text, target)) return;
             Output(text, 0, left);
             Used?.Invoke(s);
         });
     }
+
+    /// <summary>Types plain text at the caret (word completion). The hook already set Busy.</summary>
+    public void TypeText(string text) => Run(() => TextSender.Type(text, Math.Clamp(_settings().KeyDelayMs, 0, 100)));
 
     private void Run(Action a)
     {
@@ -80,7 +85,7 @@ internal sealed class ExpansionService
 
         // 2. Variables, forms and case.
         string text = Prepare(snippet, target, out int left, out bool cancelled);
-        if (cancelled) { Undo(r, delay); return; }
+        if (cancelled || !ConfirmLaunches(snippet, text, target)) { Undo(r, delay); return; }
         if (snippet.AdaptCase) text = CaseAdapter.Apply(text, r.Typed, snippet.Abbreviation);
 
         // 3. What to delete and what to re-insert.
@@ -97,6 +102,46 @@ internal sealed class ExpansionService
         }
         Output(text, backspaces, left);
         Used?.Invoke(snippet);
+    }
+
+    /// <summary>
+    /// A snippet may open programs, files or web pages only after the user says yes (once, or every time).
+    /// A changed target asks again, so an edited or imported snippet can't silently run something new.
+    /// </summary>
+    private bool ConfirmLaunches(Snippet s, string text, IntPtr target)
+    {
+        var cfg = _settings();
+        var ask = Keystrokes.RunTargets(text).Distinct().Where(t => !cfg.TrustedLaunches.Contains(s.Id + "\n" + t)).ToList();
+        if (ask.Count == 0) return true;
+        var remember = new TaskDialogVerificationCheckBox("Don't ask again for this snippet");
+        var open = new TaskDialogButton("Open");
+        var page = new TaskDialogPage
+        {
+            Caption = AppInfo.Name,
+            Heading = $"\"{s.Abbreviation}\" wants to open:",
+            Text = string.Join("\n", ask.Select(t => "• " + t.Replace("|", "  ")) ) + (s.Shared ? "\n\nThis snippet comes from the team library." : ""),
+            Icon = TaskDialogIcon.ShieldWarningYellowBar,
+            Buttons = { open, TaskDialogButton.Cancel },
+            DefaultButton = TaskDialogButton.Cancel,
+            Verification = remember,
+        };
+        bool ok = TaskDialog.ShowDialog(page, TaskDialogStartupLocation.CenterScreen) == open;
+        Focus.Return(target);
+        if (ok && remember.Checked)
+        {
+            cfg.TrustedLaunches.AddRange(ask.Select(t => s.Id + "\n" + t));
+            SaveSettings?.Invoke();
+        }
+        return ok;
+    }
+
+    private static void Launch(string target)
+    {
+        int bar = target.IndexOf('|');
+        string file = Environment.ExpandEnvironmentVariables((bar >= 0 ? target[..bar] : target).Trim().Trim('"'));
+        string args = bar >= 0 ? target[(bar + 1)..].Trim() : "";
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file, args) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception ex) { MessageBox.Show($"Can't open {file}:\n{ex.Message}", AppInfo.Name); }
     }
 
     private string? FindText(string abbr) =>
@@ -175,7 +220,7 @@ internal sealed class ExpansionService
         var cfg = _settings();
         int delay = Math.Clamp(cfg.KeyDelayMs, 0, 100);
         TextSender.Backspaces(backspaces, delay);
-        if (Keystrokes.HasActions(text)) { TextSender.TypeWithActions(text, delay); TextSender.CursorLeft(left, delay); return; }
+        if (Keystrokes.HasActions(text)) { TextSender.TypeWithActions(text, delay, Launch); TextSender.CursorLeft(left, delay); return; }
         bool pasted = cfg.ClipboardThreshold > 0 && text.Length >= cfg.ClipboardThreshold && TryPaste(text);
         if (!pasted) TextSender.Type(text, delay);
         TextSender.CursorLeft(left, delay);

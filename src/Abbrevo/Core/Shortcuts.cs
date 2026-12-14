@@ -11,7 +11,7 @@ public static class Shortcuts
 {
     public const string Clipboard = "clipboard", Menu = "menu", Pause = "pause", Manager = "manager",
         PlainPaste = "plainPaste", Save = "save", New = "new", Find = "find", Toggle = "toggle", Delete = "delete",
-        QuickPaste = "quickPaste", Pin = "pin", ClipRemove = "clipRemove";
+        QuickPaste = "quickPaste", CompleteWord = "completeWord", Pin = "pin", ClipRemove = "clipRemove";
 
     public static readonly ShortcutDef[] All =
     {
@@ -20,6 +20,7 @@ public static class Shortcuts
         new(Pause, "Pause or resume Abbrevo", "", true, "Anywhere"),
         new(Manager, "Open the Abbrevo window", "", true, "Anywhere"),
         new(PlainPaste, "Paste as plain text", "Ctrl+Alt+Shift+V", true, "Anywhere"),
+        new(CompleteWord, "Accept word completion", "Tab", false, "While typing"),
         new(Save, "Save snippet", "Ctrl+S", false, "Snippets"),
         new(New, "New snippet", "Ctrl+N", false, "Snippets"),
         new(Find, "Search", "Ctrl+F", false, "Abbrevo window"),

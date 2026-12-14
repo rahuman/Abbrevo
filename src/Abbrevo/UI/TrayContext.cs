@@ -26,6 +26,9 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
     private readonly System.Windows.Forms.Timer _usageSaveTimer = new() { Interval = 5000 };
     private readonly System.Windows.Forms.Timer _sharedTimer = new() { Interval = 60_000 };
     private readonly PhraseTracker _phrases = new();
+    private readonly WordCompleter _completer = new();
+    private readonly List<Snippet> _autocorrect = Autocorrect.Snippets();
+    private CompletionPopup? _completionPopup;
     private volatile HashSet<string> _knownTexts = new();
     private string? _pendingSuggestion;
     private bool _menuOpen;
@@ -49,10 +52,13 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         _lib.PurgeTrash(DateTime.UtcNow);
         expander.Library = () => AllSnippets;
         expander.Used = RecordUse;
+        expander.SaveSettings = () => SaveCore(backup: false);
         _usageSaveTimer.Tick += (_, _) => { _usageSaveTimer.Stop(); try { _store.Save(_lib); } catch { } };
         _phrases.IsKnown = p => _knownTexts.Contains(p);
         var ui = SynchronizationContext.Current!;
         _monitor.PhraseRepeated += p => ui.Post(_ => SuggestSnippet(p), null);
+        _monitor.CompletionChanged += w => ui.Post(_ => ShowCompletion(w), null);
+        _monitor.CompletionAccepted += rest => ui.Post(_ => { ShowCompletion(null); _expander.TypeText(rest); }, null);
         LoadShared(force: true);
         _sharedTimer.Tick += (_, _) => { if (LoadShared(force: false)) ApplyLibrary(); };
         _sharedTimer.Start();
@@ -186,7 +192,10 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         get
         {
             var mine = _lib.Snippets.Select(s => s.Abbreviation).ToHashSet(StringComparer.Ordinal);
-            return _lib.Snippets.Concat(_shared.Where(s => !mine.Contains(s.Abbreviation)));
+            var all = _lib.Snippets.Concat(_shared.Where(s => !mine.Contains(s.Abbreviation)));
+            if (!_lib.Settings.Autocorrect) return all;
+            var taken = mine.Concat(_shared.Select(s => s.Abbreviation)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return all.Concat(_autocorrect.Where(s => !taken.Contains(s.Abbreviation))); // your snippets win
         }
     }
 
@@ -224,6 +233,27 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         LoadShared(force: true);
         ApplyLibrary();
         return _sharedStatus;
+    }
+
+    // ── Word completion ──
+
+    private void ShowCompletion(string? word)
+    {
+        if (word == null || !_lib.Settings.WordComplete || _monitor.Paused) { _completionPopup?.Hide(); return; }
+        _completionPopup ??= new CompletionPopup();
+        _completionPopup.ShowWord(word, Shortcuts.Display(Shortcuts.Get(_lib.Settings, Shortcuts.CompleteWord)));
+    }
+
+    private void SetAcceptKey(string spec)
+    {
+        _monitor.AcceptVk = 0;
+        if (spec.Length == 0) return; // completion shows but can't be accepted: effectively off
+        var parts = spec.Split('+');
+        if (!Enum.TryParse<Keys>(parts[^1], true, out var key)) return;
+        _monitor.AcceptCtrl = parts.Contains("Ctrl");
+        _monitor.AcceptAlt = parts.Contains("Alt");
+        _monitor.AcceptShift = parts.Contains("Shift");
+        _monitor.AcceptVk = (int)key;
     }
 
     // ── Suggestions ──
@@ -372,6 +402,9 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         _matcher.Configure(resolved, _lib.Settings.EndChars);
         _knownTexts = _lib.Snippets.Select(s => s.Text.Trim()).ToHashSet();
         _monitor.Phrases = _lib.Settings.SuggestSnippets ? _phrases : null;
+        _monitor.Completer = _lib.Settings.WordComplete ? _completer : null;
+        if (!_lib.Settings.WordComplete) { _completer.Forget(); ShowCompletion(null); }
+        SetAcceptKey(Shortcuts.Get(_lib.Settings, Shortcuts.CompleteWord));
         if (!_lib.Settings.SuggestSnippets) _phrases.Forget();
         RegisterSnippetHotkeys(resolved);
         _monitor.SetExcludedApps(_lib.Settings.ExcludedApps);
@@ -415,6 +448,7 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
     private void TogglePause()
     {
         _monitor.Paused = !_monitor.Paused;
+        if (_monitor.Paused) ShowCompletion(null);
         _matcher.Reset();
         _pauseItem.Checked = _monitor.Paused;
         _tray.Icon = _monitor.Paused ? _iconOff : _iconOn;
@@ -446,6 +480,7 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         _tray.Dispose();
         _manager?.Close();
         _picker?.Dispose();
+        _completionPopup?.Dispose();
         base.ExitThreadCore();
     }
 }

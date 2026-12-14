@@ -60,7 +60,7 @@ internal sealed class ManagerForm : Form
     public ManagerForm(IAppHost host)
     {
         _host = host;
-        Text = "Abbrevo";
+        Text = AppInfo.Portable ? "Abbrevo (portable)" : "Abbrevo";
         Icon = AppIcon.Create(false, 32);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(900, 600);
@@ -845,7 +845,9 @@ internal sealed class ManagerForm : Form
         }
 
         // General
-        var startup = new ToggleSwitch("Start with Windows") { Checked = Startup.IsEnabled };
+        var startup = Startup.IsMachineWide
+            ? new ToggleSwitch("Start with Windows (set for all users by the installer)") { Checked = true, Enabled = false }
+            : new ToggleSwitch("Start with Windows") { Checked = Startup.IsEnabled };
         var encrypt = new ToggleSwitch("Encrypt snippet file (Windows DPAPI, this user only)") { Checked = S.Encrypt };
         var excluded = new InputBox(placeholder: "e.g. KeePass, 1Password") { Width = LogicalToDeviceUnits(600), Text = string.Join(", ", S.ExcludedApps) };
         startup.CheckedChanged += (_, _) => { try { Startup.Set(startup.Checked); } catch (Exception ex) { MessageBox.Show(this, ex.Message, AppInfo.Name); } };
@@ -865,6 +867,10 @@ internal sealed class ManagerForm : Form
         // Suggestions and team library
         var suggest = new ToggleSwitch("Suggest snippets for sentences I type often") { Checked = S.SuggestSnippets };
         suggest.CheckedChanged += (_, _) => { S.SuggestSnippets = suggest.Checked; SettingsChanged(); };
+        var autocorrect = new ToggleSwitch($"Fix common typos ({Autocorrect.List.Count} built in, e.g. teh → the)") { Checked = S.Autocorrect };
+        autocorrect.CheckedChanged += (_, _) => { S.Autocorrect = autocorrect.Checked; SettingsChanged(); };
+        var complete = new ToggleSwitch("Offer to finish long words I've typed before") { Checked = S.WordComplete };
+        complete.CheckedChanged += (_, _) => { S.WordComplete = complete.Checked; SettingsChanged(); };
         var teamPath = new InputBox(placeholder: @"e.g. \\server\share\team-snippets.csv") { Width = LogicalToDeviceUnits(480), Text = S.SharedLibraryPath };
         var teamBrowse = new PillButton("Browse…");
         var teamReload = new PillButton("Reload");
@@ -877,9 +883,14 @@ internal sealed class ManagerForm : Form
             if (dlg.ShowDialog(this) == DialogResult.OK) { teamPath.Text = dlg.FileName; ApplyTeam(); }
         };
         teamReload.Click += (_, _) => ApplyTeam();
-        scroll.Controls.Add(Section("Suggestions and team library", suggest,
+        scroll.Controls.Add(Section("Typing helpers and team library", autocorrect,
+            Theme.Note("Corrections keep your capitals and only fire on whole words. To change one, make a snippet with the same abbreviation; yours wins.", 640),
+            complete,
+            Theme.Note($"After a word of {WordCompleter.MinWord}+ letters has been typed twice, its first letters show the rest in a small hint. " +
+                       "Press the accept key (Tab, change it under Shortcuts) to finish it, or keep typing to ignore it.", 640),
+            suggest,
             Theme.Note($"When you type the same sentence {PhraseTracker.Threshold} times, Abbrevo offers to save it as a snippet. " +
-                       "What you type is only held in memory while Abbrevo runs; it's never saved or sent anywhere. Off by default.", 640),
+                       "All three are off by default. What you type is only held in memory while Abbrevo runs; it's never saved or sent anywhere.", 640),
             Theme.Caption("TEAM LIBRARY (READ-ONLY, SHARED FILE)"),
             Row(teamPath, teamBrowse, teamReload), teamStatus,
             Theme.Note("Point everyone at one CSV, TXT or JSON file (for example on a network share). Its snippets show up as \"team\" and are " +

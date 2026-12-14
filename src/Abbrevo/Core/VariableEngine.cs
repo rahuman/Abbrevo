@@ -8,6 +8,8 @@ namespace Abbrevo.Core;
 /// Expands {placeholders} in snippet text.
 ///   Dates:   {date} {time} {datetime} {date:FORMAT}  with maths: {date+3d} {date-1w:FORMAT} {date+1m} {time+2h} {date@mon} {date@eom}
 ///   Other:   {clipboard} {cursor} {enter} {tab} {{ (literal brace)
+///   Launch:  {run:notepad.exe} {open:https://example.com} {run:program.exe|arguments}  (asks before opening)
+///   Maths:   {calc:12*3+1} {calc:100/3|0.00} {random:1-100} {random:yes|no}
 ///   Actions: {key:Ctrl+S} {key:Down 3} {delay:500} {delay:2s}   Nested: {snippet:abbr} (inlined before expanding)
 ///   Forms:   {input:Label} {input:Label=default} {text:Label} {choice:Label=A/B/C} {check:Label=text if ticked} {pickdate:Label=FORMAT}
 /// Form values come from <c>answers</c> (keyed by label). Unknown placeholders are left as typed.
@@ -55,6 +57,9 @@ public static partial class VariableEngine
                 "cursor" => "",
                 "input" or "text" or "choice" or "check" or "pickdate" => FormValue(lname, arg, answers),
                 "key" => Keystrokes.KeyToken(arg),
+                "calc" => CalcValue(arg, culture),
+                "run" or "open" => Keystrokes.RunToken(arg),
+                "random" => Calc.Random(arg, Rng),
                 "delay" or "wait" => int.TryParse(arg.Trim().TrimEnd('s', 'm'), out int ms) ? Keystrokes.Delay(arg.Trim().EndsWith("ms") || !arg.Trim().EndsWith('s') ? ms : ms * 1000) : null,
                 _ => lookup?.Invoke(token),
             };
@@ -67,6 +72,18 @@ public static partial class VariableEngine
         string text = Normalize(sb.ToString(), ref cursorAt);
         int left = cursorAt < 0 ? 0 : CountCaretSteps(text.AsSpan(cursorAt));
         return new Result(text, left);
+    }
+
+    /// <summary>Random source for {random:…}; replaceable in tests.</summary>
+    public static Random Rng { get; set; } = Random.Shared;
+
+    // {calc:12*3} or {calc:100/3|0.00}
+    private static string? CalcValue(string arg, CultureInfo culture)
+    {
+        int bar = arg.LastIndexOf('|');
+        string expr = bar >= 0 ? arg[..bar] : arg, fmt = bar >= 0 ? arg[(bar + 1)..] : "";
+        if (!Calc.TryEvaluate(expr, out var v)) return null;
+        try { return Calc.Format(v, fmt, culture); } catch (FormatException) { return Calc.Format(v, "", culture); }
     }
 
     private static string DateValue(Match m, string fmt, DateTime now, CultureInfo culture)
@@ -119,7 +136,7 @@ public static partial class VariableEngine
         int n = 0;
         for (int i = 0; i < s.Length; i++)
         {
-            if (s[i] is Keystrokes.KeyStart or Keystrokes.DelayStart)
+            if (s[i] is Keystrokes.KeyStart or Keystrokes.DelayStart or Keystrokes.RunStart)
             {
                 int end = s[i..].IndexOf(Keystrokes.End);
                 if (end > 0) { i += end; continue; } // key presses and pauses move nothing

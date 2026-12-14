@@ -17,6 +17,16 @@ internal static class Startup
         }
     }
 
+    /// <summary>An administrator set Abbrevo to start for every user (installer option); users can't turn that off.</summary>
+    public static bool IsMachineWide
+    {
+        get
+        {
+            try { using var k = Registry.LocalMachine.OpenSubKey(RunKey); return k?.GetValue(Name) != null; }
+            catch { return false; }
+        }
+    }
+
     public static void Set(bool enabled)
     {
         using var k = Registry.CurrentUser.CreateSubKey(RunKey);

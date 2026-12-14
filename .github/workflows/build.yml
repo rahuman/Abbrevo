@@ -46,7 +46,19 @@ jobs:
           mkdir dist
           7z a dist/Abbrevo-win-x64.zip ./out/small/Abbrevo.exe README.md LICENSE.md COMMERCIAL.md
           7z a dist/Abbrevo-win-x64-standalone.zip ./out/standalone/Abbrevo.exe README.md LICENSE.md COMMERCIAL.md
-          cd dist && sha256sum *.zip > SHA256SUMS.txt
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          $v = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0' }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc /Qp "/DAppVersion=$v" "/DSourceExe=$PWD\out\standalone\Abbrevo.exe" installer\Abbrevo.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Checksums
+        shell: bash
+        run: cd dist && sha256sum *.zip *.exe > SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
