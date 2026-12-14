@@ -25,7 +25,8 @@ internal sealed class ManagerForm : Form
     private readonly ToggleSwitch _case = new("Case sensitive") { Checked = true };
     private readonly InputBox _text = new(multiline: true, placeholder: "Text to insert. Use Insert variable for dates, clipboard and cursor.") { Dock = DockStyle.Fill };
     private readonly Label _editorTitle = Theme.Heading("New snippet");
-    private readonly ComboBox _folder = new() { DropDownStyle = ComboBoxStyle.DropDown, FlatStyle = FlatStyle.Flat, Font = Theme.Body, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 10, 6) };
+    private readonly InputBox _folder = new(placeholder: "None") { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 10, 6) };
+    private readonly ToolTip _tips = new() { InitialDelay = 300 };
     private readonly ComboBox _folderFilter = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Font = Theme.Body, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 4) };
     private readonly ComboBox _scope = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Font = Theme.Body, Width = 190, Margin = new Padding(0, 4, 8, 0) };
     private readonly InputBox _apps = new(placeholder: "Process names or title words, e.g. outlook, Gmail") { Width = 340 };
@@ -154,10 +155,10 @@ internal sealed class ManagerForm : Form
         lg.Controls.Add(_search, 0, 0);
         lg.Controls.Add(_folderFilter, 0, 1);
         lg.Controls.Add(_list, 0, 2);
-        var newBtn = new PillButton("+ New", ButtonKind.Primary);
-        var wizBtn = new PillButton("Wizard…");
-        var delBtn = new PillButton("Delete", ButtonKind.Danger);
-        var moreBtn = new PillButton("⋯");
+        var newBtn = PillButton.Icon("\uE710", "New snippet (Ctrl+N)", _tips, ButtonKind.Primary);
+        var wizBtn = PillButton.Icon("\uE945", "Build a snippet step by step", _tips);
+        var delBtn = PillButton.Icon("\uE74D", "Delete snippet (Del)", _tips, ButtonKind.Danger);
+        var moreBtn = PillButton.Icon("\uE712", "Folders, import, export, print", _tips);
         newBtn.Click += (_, _) => NewSnippet();
         wizBtn.Click += (_, _) => RunWizard();
         delBtn.Click += (_, _) => DeleteCurrent();
@@ -188,6 +189,7 @@ internal sealed class ManagerForm : Form
         fields.Controls.Add(Theme.Caption("DESCRIPTION"), 2, 0);
         _abbr.Dock = DockStyle.Fill; _abbr.Margin = new Padding(0, 2, 10, 6);
         _desc.Dock = DockStyle.Fill;
+        _tips.SetToolTip(_folder.Box, "Group snippets, e.g. Work or Work/Email. Leave empty for none.");
         fields.Controls.Add(_abbr, 0, 1);
         fields.Controls.Add(_folder, 1, 1);
         fields.Controls.Add(_desc, 2, 1);
@@ -272,10 +274,11 @@ internal sealed class ManagerForm : Form
             _folderFilter.Items.Clear();
             _folderFilter.Items.AddRange(items.ToArray());
             _folderFilter.SelectedItem = items.Contains(keep) ? keep : AllFolders;
-            var typed = _folder.Text;
-            _folder.Items.Clear();
-            _folder.Items.AddRange(names.ToArray());
-            _folder.Text = typed;
+            var src = new AutoCompleteStringCollection();
+            src.AddRange(names.ToArray());
+            _folder.Box.AutoCompleteCustomSource = src;
+            _folder.Box.AutoCompleteSource = AutoCompleteSource.CustomSource;
+            _folder.Box.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
         }
         _folderFilter.Visible = names.Count > 0;
     }

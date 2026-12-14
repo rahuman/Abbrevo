@@ -25,8 +25,22 @@ internal sealed class PillButton : Button
         UpdateWidth();
     }
 
+    private static Font? _iconFont;
+    /// <summary>Icon font built into Windows 11 (Fluent) or 10 (MDL2).</summary>
+    public static Font IconFont => _iconFont ??= new[] { "Segoe Fluent Icons", "Segoe MDL2 Assets" }
+        .Select(n => new Font(n, 11f)).FirstOrDefault(f => f.Name == f.OriginalFontName) ?? new Font("Segoe UI Symbol", 11f);
+
+    /// <summary>Round icon-only button; the tooltip and screen-reader name carry the label.</summary>
+    public static PillButton Icon(string glyph, string label, ToolTip tips, ButtonKind kind = ButtonKind.Secondary)
+    {
+        var b = new PillButton(glyph, kind) { Font = IconFont, Padding = Padding.Empty, AccessibleName = label };
+        b.Width = b.Height;
+        tips.SetToolTip(b, label);
+        return b;
+    }
+
     protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); UpdateWidth(); }
-    private void UpdateWidth() => Width = TextRenderer.MeasureText(Text.Replace("&", ""), Font).Width + Padding.Horizontal + 6;
+    private void UpdateWidth() { if (Padding == Padding.Empty) return; Width = TextRenderer.MeasureText(Text.Replace("&", ""), Font).Width + Padding.Horizontal + 6; }
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = _down = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
