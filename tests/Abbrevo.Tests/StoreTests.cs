@@ -27,7 +27,7 @@ public class StoreTests
         var store = new SnippetStore(path, Xor, Xor);
         var lib = new SnippetLibrary { Snippets = { new Snippet { Abbreviation = "pw", Text = "SECRET-VALUE" } } };
         store.Save(lib);                // plaintext
-        lib.Settings.Encrypt = true;
+        lib.Settings.Encryption = Encryption.WindowsAccount;
         store.Save(lib);                // now encrypted; plaintext .bak must be removed
         Assert.DoesNotContain("SECRET-VALUE", File.ReadAllText(path));
         Assert.False(File.Exists(path + ".bak"));

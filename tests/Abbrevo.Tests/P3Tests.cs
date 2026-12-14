@@ -79,3 +79,66 @@ public class CompletionTests
         Assert.Contains(list, s => s.Abbreviation == "teh" && s.Text == "the");
     }
 }
+
+public class MasterPasswordTests
+{
+    [Fact]
+    public void RoundTripsAndRejectsWrongPassword()
+    {
+        var k = PasswordKey.Create("correct horse", rounds: 20_000);
+        var blob = k.Encrypt(System.Text.Encoding.UTF8.GetBytes("secret"));
+        Assert.NotNull(PasswordKey.TryUnlock(blob, "correct horse", out var plain));
+        Assert.Equal("secret", System.Text.Encoding.UTF8.GetString(plain));
+        Assert.Null(PasswordKey.TryUnlock(blob, "wrong", out _));
+        blob[^1] ^= 1; // tampered
+        Assert.Null(PasswordKey.TryUnlock(blob, "correct horse", out _));
+    }
+
+    [Fact]
+    public void StoreSwitchesModesWithoutLosingData()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "abbrevo-pw-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(dir, "snippets.json");
+        // fake "Windows account" protection so the test runs anywhere
+        static byte[] Flip(byte[] b) => b.Select(x => (byte)(x ^ 0x5A)).ToArray();
+        var store = new SnippetStore(file, Flip, Flip);
+        var lib = SnippetLibrary.CreateDefault();
+        lib.Settings.Encryption = Encryption.WindowsAccount;
+        store.Save(lib);
+
+        store.Key = PasswordKey.Create("pa55word!", rounds: 20_000);
+        lib.Settings.Encryption = Encryption.MasterPassword;
+        store.Save(lib);
+        Assert.True(SnippetStore.IsPasswordFile(file));
+        Assert.DoesNotContain("brb", File.ReadAllText(file));
+        Assert.False(File.Exists(file + ".bak")); // less-protected previous copy removed
+
+        var reopen = new SnippetStore(file, Flip, Flip);
+        int asked = 0;
+        reopen.AskPassword = (_, wrong) => ++asked == 1 ? "nope" : asked == 2 ? "pa55word!" : null;
+        var back = reopen.Load();
+        Assert.Equal(2, asked);
+        Assert.Equal(lib.Snippets.Count, back.Snippets.Count);
+        Assert.NotNull(reopen.Key);
+
+        back.Settings.Encryption = Encryption.None;
+        reopen.Save(back);
+        Assert.Contains("brb", File.ReadAllText(file));
+
+        var cancel = new SnippetStore(file) { AskPassword = (_, _) => null };
+        store.Save(lib); // password again (store still has the key)
+        Assert.Throws<OperationCanceledException>(() => cancel.Load());
+        Directory.Delete(dir, true);
+    }
+
+    [Fact]
+    public void OldEncryptFlagUpgrades()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "abbrevo-up-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var file = Path.Combine(dir, "snippets.json");
+        File.WriteAllText(file, "{\"Settings\":{\"Encrypt\":true},\"Snippets\":[]}");
+        Assert.Equal(Encryption.WindowsAccount, new SnippetStore(file).Load().Settings.Encryption);
+        Directory.Delete(dir, true);
+    }
+}

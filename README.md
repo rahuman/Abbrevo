@@ -103,7 +103,9 @@ All off until you turn them on in **Settings**:
 - **No internet.** Abbrevo has no network code at all, so nothing you type can leave your PC.
 - **Nothing is recorded.** It only remembers the last few characters you typed (in memory) to spot abbreviations.
 - **Passwords are skipped.** Password managers are ignored, and copied text that looks like a password isn't kept.
-- **Your data stays yours.** Snippets are saved in your Windows profile and can be encrypted (Settings → General).
+- **Your data stays yours.** Snippets are saved in your Windows profile. In Settings → General you can lock them
+  to **your Windows account** (nothing to remember) or a **master password** (AES-256; works on any PC, e.g. with
+  portable mode, but can't be recovered if forgotten). Backups and the saved clipboard are locked the same way.
 - **Automatic backups** go to `Documents\Abbrevo Backups` after every change (or daily or weekly).
 
 Details: [SECURITY.md](SECURITY.md).

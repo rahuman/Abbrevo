@@ -314,7 +314,7 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
     private void LoadClips()
     {
         if (!_lib.Settings.ClipboardPersist || !File.Exists(ClipFile)) return;
-        try { _clips.Load(Dpapi.Unprotect(File.ReadAllBytes(ClipFile))); } catch { /* unreadable (other account/corrupt): start empty */ }
+        try { _clips.Load(_store.Unprotect(File.ReadAllBytes(ClipFile))); } catch { /* unreadable (other account/password/corrupt): start empty */ }
     }
 
     private void SaveClips()
@@ -324,7 +324,9 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         {
             Directory.CreateDirectory(AppInfo.DataDir);
             var tmp = ClipFile + ".tmp";
-            File.WriteAllBytes(tmp, Dpapi.Protect(_clips.Serialize())); // always encrypted
+            var data = _store.Protect(_clips.Serialize(), _lib.Settings.Encryption == Encryption.MasterPassword ? Encryption.MasterPassword : Encryption.WindowsAccount);
+            if (data == null) return;
+            File.WriteAllBytes(tmp, data); // always encrypted: master password if set, else Windows account
             File.Move(tmp, ClipFile, overwrite: true);
         }
         catch { }
@@ -370,7 +372,8 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         try { restored = _store.LoadFrom(path); }
         catch (Exception ex)
         {
-            MessageBox.Show($"Can't read this backup:\n{ex.Message}\n\nEncrypted backups can only be restored by the same Windows account.", AppInfo.Name);
+            if (ex is not OperationCanceledException)
+                MessageBox.Show($"Can't read this backup:\n{ex.Message}\n\nBackups protected by a Windows account can only be restored by that account; master-password backups need the password they were made with.", AppInfo.Name);
             return;
         }
         if (MessageBox.Show($"Replace your {_lib.Snippets.Count} snippets with the {restored.Snippets.Count} in this backup?\n\n" +
@@ -385,7 +388,7 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         restored.Settings.BackupFolder = keep.BackupFolder;
         restored.Settings.BackupKeep = keep.BackupKeep;
         restored.Settings.LastBackupUtc = keep.LastBackupUtc;
-        restored.Settings.Encrypt = keep.Encrypt;
+        restored.Settings.Encryption = keep.Encryption; // a restore never changes how the file is protected
         _lib.Snippets = restored.Snippets;
         _lib.Settings = restored.Settings;
         SaveCore(backup: false);
@@ -433,6 +436,45 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
     }
 
     public void Save() => SaveCore(backup: true);
+
+    // ── Encryption ──
+
+    public Encryption Encryption => _lib.Settings.Encryption;
+
+    /// <summary>Switches protection. Leaving master-password mode asks for the password first. Returns false if cancelled.</summary>
+    public bool SetEncryption(Encryption mode, IWin32Window owner)
+    {
+        var current = _lib.Settings.Encryption;
+        if (mode == current) return true;
+        if (current == Encryption.MasterPassword && _store.Key != null &&
+            !PasswordDialog.Confirm(owner, "Enter your current master password to turn it off.", _store.Key.Matches))
+            return false;
+        if (mode == Encryption.MasterPassword)
+        {
+            var pw = PasswordDialog.AskNew(owner, "Choose a master password");
+            if (pw == null) return false;
+            Cursor.Current = Cursors.WaitCursor;
+            _store.Key = PasswordKey.Create(pw);
+        }
+        _lib.Settings.Encryption = mode;
+        SaveCore(backup: true); // the next backup is protected the new way
+        SaveClips();
+        if (mode != Encryption.MasterPassword) _store.Key = null;
+        return true;
+    }
+
+    public bool ChangePassword(IWin32Window owner)
+    {
+        if (_lib.Settings.Encryption != Encryption.MasterPassword || _store.Key == null) return false;
+        if (!PasswordDialog.Confirm(owner, "Enter your current master password.", _store.Key.Matches)) return false;
+        var pw = PasswordDialog.AskNew(owner, "Choose a new master password");
+        if (pw == null) return false;
+        Cursor.Current = Cursors.WaitCursor;
+        _store.Key = PasswordKey.Create(pw);
+        SaveCore(backup: true);
+        SaveClips();
+        return true;
+    }
 
     private void SaveCore(bool backup)
     {

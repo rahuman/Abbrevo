@@ -848,16 +848,37 @@ internal sealed class ManagerForm : Form
         var startup = Startup.IsMachineWide
             ? new ToggleSwitch("Start with Windows (set for all users by the installer)") { Checked = true, Enabled = false }
             : new ToggleSwitch("Start with Windows") { Checked = Startup.IsEnabled };
-        var encrypt = new ToggleSwitch("Encrypt snippet file (Windows DPAPI, this user only)") { Checked = S.Encrypt };
+        var encrypt = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, FlatStyle = FlatStyle.Flat, Font = Theme.Body };
+        encrypt.Items.AddRange(new object[] { "Nothing (plain file)", "My Windows account", "A master password" });
+        encrypt.SelectedIndex = (int)_host.Encryption;
+        var changePw = new PillButton("Change password…") { Visible = _host.Encryption == Encryption.MasterPassword };
+        var encryptNote = Theme.Note("", 640);
+        void EncNote() => encryptNote.Text = _host.Encryption switch
+        {
+            Encryption.WindowsAccount => "Only your Windows account on this PC can open your snippets and backups. Nothing to remember, but they can't be opened on another PC.",
+            Encryption.MasterPassword => "Your snippets, backups and saved clipboard are locked with your password (AES-256). You type it when Abbrevo starts. Works on any PC, but a forgotten password can't be recovered. Backups made earlier keep the protection they had.",
+            _ => "Your snippets are saved as a plain file in your Windows profile. Choose a protection if they hold anything private.",
+        };
+        EncNote();
+        bool switching = false;
+        encrypt.SelectedIndexChanged += (_, _) =>
+        {
+            if (switching) return;
+            var want = (Encryption)encrypt.SelectedIndex;
+            if (!_host.SetEncryption(want, this)) { switching = true; encrypt.SelectedIndex = (int)_host.Encryption; switching = false; }
+            changePw.Visible = _host.Encryption == Encryption.MasterPassword;
+            EncNote();
+        };
+        changePw.Click += (_, _) => { if (_host.ChangePassword(this)) MessageBox.Show(this, "Master password changed. Backups made before now still open with the old password.", AppInfo.Name); };
         var excluded = new InputBox(placeholder: "e.g. KeePass, 1Password") { Width = LogicalToDeviceUnits(600), Text = string.Join(", ", S.ExcludedApps) };
         startup.CheckedChanged += (_, _) => { try { Startup.Set(startup.Checked); } catch (Exception ex) { MessageBox.Show(this, ex.Message, AppInfo.Name); } };
-        encrypt.CheckedChanged += (_, _) => { S.Encrypt = encrypt.Checked; SettingsChanged(); };
         excluded.Box.TextChanged += (_, _) =>
         {
             S.ExcludedApps = excluded.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
             SettingsChanged();
         };
-        scroll.Controls.Add(Section("General", startup, encrypt,
+        scroll.Controls.Add(Section("General", startup,
+            Theme.Caption("PROTECT MY SNIPPETS WITH"), Row(encrypt, changePw), encryptNote,
             Theme.Caption("DON'T EXPAND OR RECORD CLIPBOARD IN THESE APPS (PROCESS NAMES)"), excluded,
             Theme.Note("Privacy: no network access, no telemetry. Keystrokes live only in a 64-character in-memory buffer and are never written to disk. " +
                        "Windows running as administrator can't be reached unless Abbrevo also runs as administrator.")));

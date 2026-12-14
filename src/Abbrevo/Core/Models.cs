@@ -78,8 +78,10 @@ public sealed class FolderOptions
 
 public sealed class AppSettings
 {
-    /// <summary>Encrypt the snippet file with Windows DPAPI (current user only).</summary>
+    /// <summary>Old setting (Windows-account encryption on/off); read for upgrades, see Encryption.</summary>
     public bool Encrypt { get; set; }
+    /// <summary>How the snippet file (and saved clipboard history) is protected.</summary>
+    public Encryption Encryption { get; set; }
     /// <summary>Process names (without .exe) where expansion is disabled.</summary>
     public List<string> ExcludedApps { get; set; } = new() { "KeePass", "KeePassXC", "1Password", "Bitwarden" };
     /// <summary>Texts at least this long are pasted via the clipboard instead of typed. 0 = always type.</summary>
@@ -121,6 +123,8 @@ public sealed class AppSettings
     /// <summary>Characters that end an abbreviation and trigger expansion.</summary>
     public string EndChars { get; set; } = " \t\r.,;:!?)]}'\"";
 }
+
+public enum Encryption { None, WindowsAccount, MasterPassword }
 
 public enum BackupMode { Off, OnChange, Daily, Weekly }
 

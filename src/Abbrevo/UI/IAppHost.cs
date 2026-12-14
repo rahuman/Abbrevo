@@ -14,6 +14,10 @@ internal interface IAppHost
     /// <summary>Re-registers one global shortcut (see Shortcuts). Returns a status message.</summary>
     string ApplyHotkey(string id);
     string? BackupNow();
+    Encryption Encryption { get; }
+    /// <summary>Switch how snippets are protected (asks for passwords as needed). False = cancelled.</summary>
+    bool SetEncryption(Encryption mode, IWin32Window owner);
+    bool ChangePassword(IWin32Window owner);
     /// <summary>Read-only team snippets (shared library file).</summary>
     IReadOnlyList<Snippet> Shared { get; }
     string SharedStatus { get; }
