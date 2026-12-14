@@ -31,7 +31,7 @@ internal sealed class ManagerForm : Form
     private readonly InputBox _clipSearch = new(placeholder: "Search clipboard history");
     private readonly RichList _clipList = new() { Dock = DockStyle.Fill, MonoPrimary = true };
     private readonly TextBox _clipPreview = new() { Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, Font = Theme.Mono, BackColor = Theme.Card, ScrollBars = ScrollBars.Vertical };
-    private readonly Label _hotkeyStatus = Theme.Note("");
+    private readonly Label _hotkeyStatus = Theme.Note("", 380);
 
     public ManagerForm(IAppHost host)
     {
@@ -92,6 +92,8 @@ internal sealed class ManagerForm : Form
     private static TableLayoutPanel Grid(int cols, int rows)
     {
         var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = cols, RowCount = rows, BackColor = Color.Transparent, Margin = new Padding(0), Padding = new Padding(0) };
+        // A single column must fill the width; otherwise it grows to its widest child and spills out of the card.
+        if (cols == 1) t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         return t;
     }
 
@@ -384,7 +386,7 @@ internal sealed class ManagerForm : Form
         var hkLbl = new Label { Text = "Open picker with", AutoSize = true, Margin = new Padding(18, 7, 6, 0) };
         f.Controls.Add(Row(keepLbl, max, hkLbl, hotkey));
         f.Controls.Add(_hotkeyStatus);
-        f.Controls.Add(Theme.Note("History stays on this PC, per Windows user. Password managers and Windows \"private\" copies are never recorded, and excluded apps are skipped."));
+        f.Controls.Add(Theme.Note("History stays on this PC, per Windows user. Password managers and Windows \"private\" copies are never recorded, and excluded apps are skipped.", 380));
         f.Controls.Add(clear);
         return f;
     }

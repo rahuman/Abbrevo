@@ -36,6 +36,17 @@ internal static class Theme
         return fonts.Families.Any(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// The colour actually behind a control. Layout panels use Color.Transparent, and
+    /// Graphics.Clear(Transparent) paints black, so walk up to the first opaque parent.
+    /// </summary>
+    public static Color BackOf(Control c)
+    {
+        for (var p = c.Parent; p != null; p = p.Parent)
+            if (p.BackColor.A == 255) return p.BackColor;
+        return Canvas;
+    }
+
     public static GraphicsPath Rounded(RectangleF r, float radius)
     {
         var p = new GraphicsPath();

@@ -35,14 +35,14 @@ internal sealed class PillButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Canvas);
+        g.Clear(Theme.BackOf(this));
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         (Color fill, Color fg, Color? border) = Kind switch
         {
             ButtonKind.Primary => (Theme.Accent, Color.White, (Color?)null),
             ButtonKind.Danger => (Color.White, Theme.Danger, Theme.Border),
-            ButtonKind.Plain => (_hover ? Theme.Hover : Parent?.BackColor ?? Theme.Canvas, Theme.Accent, null),
+            ButtonKind.Plain => (_hover ? Theme.Hover : Theme.BackOf(this), Theme.Accent, null),
             _ => (Color.White, Theme.Text, Theme.Border),
         };
         if (!Enabled) { fill = Theme.Hover; fg = Theme.Secondary; }
@@ -79,7 +79,7 @@ internal sealed class ToggleSwitch : CheckBox
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Card);
+        g.Clear(Theme.BackOf(this));
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var track = new RectangleF(1, (Height - 22) / 2f, 40, 22);
         using (var path = Theme.Rounded(track, 11))
@@ -109,7 +109,7 @@ internal class Card : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Canvas);
+        g.Clear(Theme.BackOf(this));
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Radius);
         using var b = new SolidBrush(BackColor);
@@ -208,7 +208,7 @@ internal sealed class Segmented : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Canvas);
+        g.Clear(Theme.BackOf(this));
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var bg = Theme.Rounded(new RectangleF(0, 0, Width - 1, Height - 1), 10))
         using (var b = new SolidBrush(Color.FromArgb(232, 232, 237)))
