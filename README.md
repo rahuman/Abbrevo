@@ -29,11 +29,28 @@ Type an abbreviation, then an ending key (space, Enter, Tab, `. , ; : ! ? ) ] } 
 | `{clipboard}` | Clipboard text |
 | `{cursor}` | Where the caret ends up |
 | `{enter}` `{tab}` | Enter / Tab key |
+| `{date+3d}` `{date-1w:dd/MM}` `{time+2h}` | Date maths: `min` `h` `d` `w` `m` `y` |
+| `{date@mon}` … `{date@sun}`, `{date@som}` `{date@eom}` | Next weekday, start/end of month |
+| `{input:Name}` `{input:Name=default}` `{text:Message}` | Ask for text before expanding (fill-in form) |
+| `{choice:Size=S/M/L}` `{check:Urgent=URGENT: }` `{pickdate:Due=d MMM}` | List, tick box, date picker |
 | `{{` | Literal `{` |
+
+**Same abbreviation twice?** You pick which one with 1–9 when you type it.
+**More options** per snippet: keep the space/punctuation, expand inside words, keep the abbreviation,
+match your capitals (`brb` / `Brb` / `BRB`), ask before expanding, plain text (no variables).
+
+**Folders** group snippets (`Work/Email`). Turn a whole folder off, or limit it to some apps, under ⋯ → Folders.
+**Works in** limits a snippet to (or away from) apps by process name or a word in the window title
+(e.g. `outlook`, `Gmail`), so one abbreviation can mean different things in different apps.
+
+**Search and insert** (Ctrl+Alt+Space by default): a searchable list of the snippets that work in the current app.
+
+**Import / export** under ⋯: CSV, JSON, or a text file with one `abbreviation<Tab>text` (or `abbr = text`) per line.
+Print or save the list as a web page.
 
 Each snippet has an on/off switch in the list (or select it and press Space) so you can disable it without deleting it.
 
-Tray menu: Snippets, Clipboard history, Pause, Open data folder, Exit.
+Tray menu: Snippets, Clipboard history, Insert snippet, Pause, Open data folder, Exit.
 
 ## Clipboard manager
 Abbrevo keeps a history of text you copy. Press **Ctrl+Alt+V** (configurable) in any app to open the picker:

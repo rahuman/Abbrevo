@@ -1,18 +1,28 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Abbrevo.Core;
 
 /// <summary>
 /// Expands {placeholders} in snippet text.
-/// {date} {time} {datetime} {date:FORMAT} {time:FORMAT} {clipboard} {cursor} {enter} {tab} {{ (literal brace).
-/// Unknown placeholders are left as typed.
+///   Dates:   {date} {time} {datetime} {date:FORMAT}  with maths: {date+3d} {date-1w:FORMAT} {date+1m} {time+2h} {date@mon} {date@eom}
+///   Other:   {clipboard} {cursor} {enter} {tab} {{ (literal brace)
+///   Forms:   {input:Label} {input:Label=default} {text:Label} {choice:Label=A/B/C} {check:Label=text if ticked} {pickdate:Label=FORMAT}
+/// Form values come from <c>answers</c> (keyed by label). Unknown placeholders are left as typed.
 /// </summary>
-public static class VariableEngine
+public static partial class VariableEngine
 {
     public readonly record struct Result(string Text, int CursorLeft);
 
-    public static Result Expand(string template, Func<string> clipboard, DateTime now, CultureInfo? culture = null)
+    [GeneratedRegex(@"^(date|time|datetime)((?:[+-]\d+(?:min|d|w|m|y|h))*)(?:@(mon|tue|wed|thu|fri|sat|sun|som|eom))?$", RegexOptions.IgnoreCase)]
+    private static partial Regex DateToken();
+
+    [GeneratedRegex(@"([+-])(\d+)(min|d|w|m|y|h)", RegexOptions.IgnoreCase)]
+    private static partial Regex Offset();
+
+    public static Result Expand(string template, Func<string> clipboard, DateTime now, CultureInfo? culture = null,
+                                IReadOnlyDictionary<string, string>? answers = null, Func<string, string?>? lookup = null)
     {
         culture ??= CultureInfo.CurrentCulture;
         var sb = new StringBuilder(template.Length + 16);
@@ -31,20 +41,22 @@ public static class VariableEngine
             string name = token, arg = "";
             int colon = token.IndexOf(':');
             if (colon >= 0) { name = token[..colon]; arg = token[(colon + 1)..]; }
+            string lname = name.ToLowerInvariant();
 
-            string? value = name.ToLowerInvariant() switch
+            string? value;
+            var dm = DateToken().Match(name);
+            if (dm.Success) value = DateValue(dm, arg, now, culture);
+            else value = lname switch
             {
-                "date" => Format(now, arg.Length > 0 ? arg : "d", culture),
-                "time" => Format(now, arg.Length > 0 ? arg : "t", culture),
-                "datetime" => Format(now, arg.Length > 0 ? arg : "g", culture),
                 "clipboard" => clip ??= SafeClipboard(clipboard),
                 "enter" => "\n",
                 "tab" => "\t",
                 "cursor" => "",
-                _ => null,
+                "input" or "text" or "choice" or "check" or "pickdate" => FormValue(lname, arg, answers),
+                _ => lookup?.Invoke(token),
             };
             if (value == null) { sb.Append(c); continue; } // unknown: keep literal '{' and continue scanning
-            if (name.Equals("cursor", StringComparison.OrdinalIgnoreCase) && cursorAt < 0) cursorAt = sb.Length;
+            if (lname == "cursor" && cursorAt < 0) cursorAt = sb.Length;
             sb.Append(value);
             i = close;
         }
@@ -52,6 +64,50 @@ public static class VariableEngine
         string text = Normalize(sb.ToString(), ref cursorAt);
         int left = cursorAt < 0 ? 0 : CountCaretSteps(text.AsSpan(cursorAt));
         return new Result(text, left);
+    }
+
+    private static string DateValue(Match m, string fmt, DateTime now, CultureInfo culture)
+    {
+        string kind = m.Groups[1].Value.ToLowerInvariant();
+        var d = now;
+        foreach (Match o in Offset().Matches(m.Groups[2].Value))
+        {
+            int n = int.Parse(o.Groups[2].Value, CultureInfo.InvariantCulture) * (o.Groups[1].Value == "-" ? -1 : 1);
+            d = o.Groups[3].Value.ToLowerInvariant() switch
+            {
+                "min" => d.AddMinutes(n), "h" => d.AddHours(n), "d" => d.AddDays(n),
+                "w" => d.AddDays(7 * n), "m" => d.AddMonths(n), "y" => d.AddYears(n), _ => d,
+            };
+        }
+        if (m.Groups[3].Success) d = Anchor(d, m.Groups[3].Value.ToLowerInvariant());
+        string def = kind switch { "time" => "t", "datetime" => "g", _ => "d" };
+        return Format(d, fmt.Length > 0 ? fmt : def, culture);
+    }
+
+    /// <summary>@mon..@sun = the next such day (after today); @som / @eom = start / end of month.</summary>
+    public static DateTime Anchor(DateTime d, string a)
+    {
+        if (a == "som") return new DateTime(d.Year, d.Month, 1, d.Hour, d.Minute, d.Second);
+        if (a == "eom") return new DateTime(d.Year, d.Month, DateTime.DaysInMonth(d.Year, d.Month), d.Hour, d.Minute, d.Second);
+        var target = a switch
+        {
+            "mon" => DayOfWeek.Monday, "tue" => DayOfWeek.Tuesday, "wed" => DayOfWeek.Wednesday, "thu" => DayOfWeek.Thursday,
+            "fri" => DayOfWeek.Friday, "sat" => DayOfWeek.Saturday, _ => DayOfWeek.Sunday,
+        };
+        int days = ((int)target - (int)d.DayOfWeek + 7) % 7;
+        return d.AddDays(days == 0 ? 7 : days);
+    }
+
+    private static string FormValue(string kind, string arg, IReadOnlyDictionary<string, string>? answers)
+    {
+        var f = FormParser.Parse(kind, arg);
+        if (answers != null && answers.TryGetValue(f.Label, out var v)) return v;
+        return kind switch
+        {
+            "choice" => f.Options.FirstOrDefault() ?? "",
+            "check" => "",
+            _ => f.Default,
+        };
     }
 
     /// <summary>Number of Left-arrow presses to move over this text (one per code point; newline = one).</summary>
@@ -96,5 +152,72 @@ public static class VariableEngine
         if (cursorAt == s.Length) newCursor = sb.Length;
         cursorAt = newCursor;
         return sb.ToString();
+    }
+}
+
+public enum FieldKind { Input, Text, Choice, Check, PickDate }
+
+public sealed record FormField(FieldKind Kind, string Label, string Default, IReadOnlyList<string> Options);
+
+/// <summary>Finds fill-in fields in a snippet so a form can ask for them before expanding.</summary>
+public static class FormParser
+{
+    public static FormField Parse(string kind, string arg)
+    {
+        int eq = arg.IndexOf('=');
+        string label = (eq >= 0 ? arg[..eq] : arg).Trim();
+        string rest = eq >= 0 ? arg[(eq + 1)..] : "";
+        if (label.Length == 0) label = kind;
+        return kind switch
+        {
+            "choice" => new(FieldKind.Choice, label, "", rest.Split('/').Select(o => o.Trim()).Where(o => o.Length > 0).ToList()),
+            "check" => new(FieldKind.Check, label, rest, Array.Empty<string>()),
+            "pickdate" => new(FieldKind.PickDate, label, rest.Length > 0 ? rest : "d", Array.Empty<string>()),
+            "text" => new(FieldKind.Text, label, rest, Array.Empty<string>()),
+            _ => new(FieldKind.Input, label, rest, Array.Empty<string>()),
+        };
+    }
+
+    /// <summary>Fields in order of first appearance; a label used twice is asked once.</summary>
+    public static List<FormField> Extract(string template)
+    {
+        var list = new List<FormField>();
+        for (int i = 0; i < template.Length; i++)
+        {
+            if (template[i] != '{') continue;
+            if (i + 1 < template.Length && template[i + 1] == '{') { i++; continue; }
+            int close = template.IndexOf('}', i + 1);
+            if (close < 0) break;
+            string token = template.Substring(i + 1, close - i - 1);
+            int colon = token.IndexOf(':');
+            string kind = (colon >= 0 ? token[..colon] : token).ToLowerInvariant();
+            if (kind is "input" or "text" or "choice" or "check" or "pickdate")
+            {
+                var f = Parse(kind, colon >= 0 ? token[(colon + 1)..] : "");
+                if (!list.Any(x => x.Label.Equals(f.Label, StringComparison.OrdinalIgnoreCase))) list.Add(f);
+            }
+            i = close;
+        }
+        return list;
+    }
+}
+
+public static class CaseAdapter
+{
+    /// <summary>Mirror the typed case: BRB → upper-case text, Brb → capitalised first letter, brb → as written.</summary>
+    public static string Apply(string text, string typed, string abbreviation, CultureInfo? culture = null)
+    {
+        culture ??= CultureInfo.CurrentCulture;
+        if (typed.Length == 0 || text.Length == 0 || typed == abbreviation) return text;
+        int letters = typed.Count(char.IsLetter);
+        if (letters >= 2 && typed.Where(char.IsLetter).All(char.IsUpper)) return text.ToUpper(culture);
+        int first = typed.ToList().FindIndex(char.IsLetter);
+        int firstA = abbreviation.ToList().FindIndex(char.IsLetter);
+        if (first >= 0 && char.IsUpper(typed[first]) && (firstA < 0 || !char.IsUpper(abbreviation[firstA])))
+        {
+            int t = text.ToList().FindIndex(char.IsLetter);
+            if (t >= 0) return text[..t] + char.ToUpper(text[t], culture) + text[(t + 1)..];
+        }
+        return text;
     }
 }

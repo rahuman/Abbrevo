@@ -11,6 +11,8 @@ internal interface IAppHost
     void Save();
     /// <summary>Re-applies clipboard settings (hotkey, cap, persistence). Returns a status message for the hotkey.</summary>
     string ApplyClipboardSettings();
+    /// <summary>Re-registers the snippet search hotkey. Returns a status message.</summary>
+    string ApplyMenuHotkey();
     string? BackupNow();
     void Restore(string path);
 }

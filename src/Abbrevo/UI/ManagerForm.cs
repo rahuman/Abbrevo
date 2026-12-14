@@ -25,6 +25,18 @@ internal sealed class ManagerForm : Form
     private readonly ToggleSwitch _case = new("Case sensitive") { Checked = true };
     private readonly InputBox _text = new(multiline: true, placeholder: "Text to insert. Use Insert variable for dates, clipboard and cursor.") { Dock = DockStyle.Fill };
     private readonly Label _editorTitle = Theme.Heading("New snippet");
+    private readonly ComboBox _folder = new() { DropDownStyle = ComboBoxStyle.DropDown, FlatStyle = FlatStyle.Flat, Font = Theme.Body, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 10, 6) };
+    private readonly ComboBox _folderFilter = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Font = Theme.Body, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 4) };
+    private readonly ComboBox _scope = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Font = Theme.Body, Width = 190, Margin = new Padding(0, 4, 8, 0) };
+    private readonly InputBox _apps = new(placeholder: "Process names or title words, e.g. outlook, Gmail") { Width = 340 };
+    private readonly ToggleSwitch _keepEnd = new("Keep the space/punctuation") { Checked = true };
+    private readonly ToggleSwitch _inside = new("Expand inside words");
+    private readonly ToggleSwitch _keepAbbr = new("Keep the abbreviation");
+    private readonly ToggleSwitch _raw = new("Plain text (no variables)");
+    private readonly ToggleSwitch _confirm = new("Ask before expanding");
+    private readonly ToggleSwitch _adapt = new("Match my capitals");
+    private readonly FlowLayoutPanel _more = new() { AutoSize = true, WrapContents = true, BackColor = Color.Transparent, Dock = DockStyle.Fill, Visible = false, Margin = new Padding(0, 0, 0, 4) };
+    private const string AllFolders = "All folders", NoFolder = "(no folder)";
     private Snippet? _current;
 
     // Clipboard
@@ -109,7 +121,7 @@ internal sealed class ManagerForm : Form
     private Control BuildSnippetsPage()
     {
         _list.Primary = o => ((Snippet)o).Abbreviation;
-        _list.Secondary = o => { var s = (Snippet)o; return s.Description.Length > 0 ? s.Description : OneLine(s.Text); };
+        _list.Secondary = o => { var s = (Snippet)o; return (s.Folder.Length > 0 && _folderFilter.SelectedIndex <= 0 ? s.Folder + " · " : "") + (s.Description.Length > 0 ? s.Description : OneLine(s.Text)); };
         _list.Toggle = o => ((Snippet)o).Enabled;
         _list.Dimmed = o => !((Snippet)o).Enabled;
         _list.Badge = o => ((Snippet)o).Instant ? "instant" : "";
@@ -127,50 +139,68 @@ internal sealed class ManagerForm : Form
             if (e.KeyCode == Keys.Delete) DeleteCurrent();
         };
         _search.Box.TextChanged += (_, _) => RefreshList();
+        _folderFilter.SelectedIndexChanged += (_, _) => RefreshList();
+        _scope.Items.AddRange(new object[] { "Same as folder", "All apps", "Only in these apps", "All apps except" });
+        _scope.SelectedIndexChanged += (_, _) => _apps.Visible = _scope.SelectedIndex >= 2;
 
         // Left card: search, list, actions
         var left = new Card { Dock = DockStyle.Fill, Padding = new Padding(10) };
-        var lg = Grid(1, 3);
+        var lg = Grid(1, 4);
+        lg.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         lg.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         lg.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         lg.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _search.Dock = DockStyle.Fill;
         lg.Controls.Add(_search, 0, 0);
-        lg.Controls.Add(_list, 0, 1);
+        lg.Controls.Add(_folderFilter, 0, 1);
+        lg.Controls.Add(_list, 0, 2);
         var newBtn = new PillButton("+ New", ButtonKind.Primary);
         var wizBtn = new PillButton("Wizard…");
         var delBtn = new PillButton("Delete", ButtonKind.Danger);
+        var moreBtn = new PillButton("⋯");
         newBtn.Click += (_, _) => NewSnippet();
         wizBtn.Click += (_, _) => RunWizard();
         delBtn.Click += (_, _) => DeleteCurrent();
-        lg.Controls.Add(Row(newBtn, wizBtn, delBtn), 0, 2);
+        var tools = new ContextMenuStrip { Font = Theme.Body, ShowImageMargin = false };
+        tools.Items.Add("Folders…", null, (_, _) => EditFolders());
+        tools.Items.Add(new ToolStripSeparator());
+        tools.Items.Add("Import (CSV, TXT, JSON)…", null, (_, _) => ImportSnippets());
+        tools.Items.Add("Export to CSV…", null, (_, _) => ExportSnippets("csv"));
+        tools.Items.Add("Export to JSON…", null, (_, _) => ExportSnippets("json"));
+        tools.Items.Add("Print or save list (HTML)…", null, (_, _) => ExportSnippets("html"));
+        moreBtn.Click += (_, _) => tools.Show(moreBtn, new Point(0, moreBtn.Height));
+        lg.Controls.Add(Row(newBtn, wizBtn, delBtn, moreBtn), 0, 3);
         left.Controls.Add(lg);
 
         // Right card: editor
         var right = new Card { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 14) };
-        var rg = Grid(1, 6);
-        rg.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rg.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rg.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rg.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rg.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        rg.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var rg = Grid(1, 8);
+        for (int i = 0; i < 8; i++) rg.RowStyles.Add(i == 6 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
         rg.Controls.Add(_editorTitle, 0, 0);
 
-        var fields = Grid(2, 2);
+        var fields = Grid(3, 2);
         fields.AutoSize = true;
-        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
-        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
+        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
+        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 27));
+        fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
         fields.Controls.Add(Theme.Caption("ABBREVIATION"), 0, 0);
-        fields.Controls.Add(Theme.Caption("DESCRIPTION"), 1, 0);
+        fields.Controls.Add(Theme.Caption("FOLDER"), 1, 0);
+        fields.Controls.Add(Theme.Caption("DESCRIPTION"), 2, 0);
         _abbr.Dock = DockStyle.Fill; _abbr.Margin = new Padding(0, 2, 10, 6);
         _desc.Dock = DockStyle.Fill;
         fields.Controls.Add(_abbr, 0, 1);
-        fields.Controls.Add(_desc, 1, 1);
+        fields.Controls.Add(_folder, 1, 1);
+        fields.Controls.Add(_desc, 2, 1);
         rg.Controls.Add(fields, 0, 1);
-        rg.Controls.Add(Row(_enabled, _instant, _case), 0, 2);
-        rg.Controls.Add(Theme.Caption("EXPANDS TO"), 0, 3);
-        rg.Controls.Add(_text, 0, 4);
+        var moreToggle = new PillButton("More options ▾", ButtonKind.Plain);
+        moreToggle.Click += (_, _) => { _more.Visible = !_more.Visible; moreToggle.Text = _more.Visible ? "Fewer options ▴" : "More options ▾"; };
+        rg.Controls.Add(Row(_enabled, _instant, _case, moreToggle), 0, 2);
+        _more.Controls.AddRange(new Control[] { _keepEnd, _inside, _keepAbbr, _adapt, _confirm, _raw });
+        rg.Controls.Add(_more, 0, 3);
+        var worksIn = new Label { Text = "Works in", AutoSize = true, Margin = new Padding(2, 8, 8, 0) };
+        rg.Controls.Add(Row(worksIn, _scope, _apps), 0, 4);
+        rg.Controls.Add(Theme.Caption("EXPANDS TO"), 0, 5);
+        rg.Controls.Add(_text, 0, 6);
 
         var insertVar = new PillButton("Insert variable ▾", ButtonKind.Plain);
         insertVar.Click += (_, _) => VariableMenu.Create(_text.Box).Show(insertVar, new Point(0, insertVar.Height));
@@ -186,7 +216,7 @@ internal sealed class ManagerForm : Form
         bottom.Controls.Add(insertVar, 0, 0);
         bottom.Controls.Add(hint, 1, 0);
         bottom.Controls.Add(save, 2, 0);
-        rg.Controls.Add(bottom, 0, 5);
+        rg.Controls.Add(bottom, 0, 7);
         right.Controls.Add(rg);
 
         var page = Grid(2, 1);
@@ -206,18 +236,95 @@ internal sealed class ManagerForm : Form
 
     private void RefreshList()
     {
+        RefreshFolders();
         string q = _search.Text.Trim();
+        string? f = _folderFilter.SelectedItem as string;
         _list.BeginUpdate();
         _list.Items.Clear();
-        foreach (var s in Lib.Snippets.OrderBy(s => s.Abbreviation, StringComparer.OrdinalIgnoreCase))
+        foreach (var s in Lib.Snippets.OrderBy(s => s.Folder, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Abbreviation, StringComparer.OrdinalIgnoreCase))
         {
+            if (f == NoFolder && s.Folder.Length > 0) continue;
+            if (f is not (null or AllFolders or NoFolder) && !Scope.Chain(Scope.Norm(s.Folder)).Contains(f, StringComparer.OrdinalIgnoreCase)) continue;
             if (q.Length > 0 && !(s.Abbreviation.Contains(q, StringComparison.OrdinalIgnoreCase)
                                   || s.Description.Contains(q, StringComparison.OrdinalIgnoreCase)
+                                  || s.Folder.Contains(q, StringComparison.OrdinalIgnoreCase)
                                   || s.Text.Contains(q, StringComparison.OrdinalIgnoreCase))) continue;
             _list.Items.Add(s);
         }
         if (_current != null && _list.Items.Contains(_current)) _list.SelectedItem = _current;
         _list.EndUpdate();
+    }
+
+    private List<string> FolderNames() =>
+        Lib.Snippets.Select(s => Scope.Norm(s.Folder)).Where(n => n.Length > 0).SelectMany(Scope.Chain)
+            .Concat(S.Folders.Select(x => Scope.Norm(x.Name)).Where(n => n.Length > 0))
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+
+    private void RefreshFolders()
+    {
+        var names = FolderNames();
+        var keep = _folderFilter.SelectedItem as string ?? AllFolders;
+        var items = new List<string> { AllFolders };
+        if (names.Count > 0) items.Add(NoFolder);
+        items.AddRange(names);
+        if (!_folderFilter.Items.Cast<string>().SequenceEqual(items))
+        {
+            _folderFilter.Items.Clear();
+            _folderFilter.Items.AddRange(items.ToArray());
+            _folderFilter.SelectedItem = items.Contains(keep) ? keep : AllFolders;
+            var typed = _folder.Text;
+            _folder.Items.Clear();
+            _folder.Items.AddRange(names.ToArray());
+            _folder.Text = typed;
+        }
+        _folderFilter.Visible = names.Count > 0;
+    }
+
+    private void EditFolders()
+    {
+        using var d = new FoldersDialog(FolderNames(), S.Folders);
+        if (d.ShowDialog(this) != DialogResult.OK) return;
+        S.Folders = d.Result;
+        _host.Save();
+        RefreshList();
+    }
+
+    private void ImportSnippets()
+    {
+        using var dlg = new OpenFileDialog { Filter = "Snippet files (*.csv;*.txt;*.json)|*.csv;*.txt;*.tsv;*.json|All files|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        List<Snippet> items;
+        try { items = SnippetIO.Import(dlg.FileName); }
+        catch (Exception ex) { MessageBox.Show(this, "Can't read this file: " + ex.Message, AppInfo.Name); return; }
+        items = items.Where(x => x.Abbreviation.Trim().Length > 0 && !x.Abbreviation.Any(char.IsWhiteSpace)).ToList();
+        if (items.Count == 0) { MessageBox.Show(this, "No snippets found in this file.", AppInfo.Name); return; }
+        var existing = Lib.Snippets.Select(x => (x.Abbreviation, x.Text)).ToHashSet();
+        var fresh = items.Where(x => !existing.Contains((x.Abbreviation, x.Text))).ToList();
+        foreach (var x in fresh) x.Id = Guid.NewGuid().ToString("N");
+        if (MessageBox.Show(this, $"Add {fresh.Count} snippets? ({items.Count - fresh.Count} exact duplicates skipped.)\n\nYour current snippets are kept.",
+                AppInfo.Name, MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+        Lib.Snippets.AddRange(fresh);
+        _host.Save();
+        RefreshList();
+    }
+
+    private void ExportSnippets(string kind)
+    {
+        var filter = kind switch { "csv" => "CSV (*.csv)|*.csv", "json" => "JSON (*.json)|*.json", _ => "Web page (*.html)|*.html" };
+        using var dlg = new SaveFileDialog { Filter = filter, FileName = $"{AppInfo.Name} snippets.{kind}" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        var list = Lib.Snippets.OrderBy(s => s.Folder, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Abbreviation, StringComparer.OrdinalIgnoreCase).ToList();
+        try
+        {
+            File.WriteAllText(dlg.FileName, kind switch
+            {
+                "csv" => SnippetIO.ToCsv(list),
+                "json" => SnippetIO.ToJson(list),
+                _ => SnippetIO.ToHtml(list, AppInfo.Name + " snippets"),
+            }, new System.Text.UTF8Encoding(true));
+            if (kind == "html") System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dlg.FileName) { UseShellExecute = true });
+        }
+        catch (Exception ex) { MessageBox.Show(this, "Export failed: " + ex.Message, AppInfo.Name); }
     }
 
     private void NewSnippet()
@@ -236,6 +343,18 @@ internal sealed class ManagerForm : Form
         _instant.Checked = s?.Instant ?? false;
         _case.Checked = s?.CaseSensitive ?? true;
         _enabled.Checked = s?.Enabled ?? true;
+        var filter = _folderFilter.SelectedItem as string;
+        _folder.Text = s?.Folder ?? (filter is null or AllFolders or NoFolder ? "" : filter);
+        _scope.SelectedIndex = (int)(s?.AppsMode ?? AppsMode.Inherit);
+        _apps.Text = s?.Apps ?? "";
+        _apps.Visible = _scope.SelectedIndex >= 2;
+        _keepEnd.Checked = s?.KeepEndChar ?? true;
+        _inside.Checked = s?.InsideWords ?? false;
+        _keepAbbr.Checked = s?.KeepAbbreviation ?? false;
+        _raw.Checked = s?.Raw ?? false;
+        _confirm.Checked = s?.Confirm ?? false;
+        _adapt.Checked = s?.AdaptCase ?? false;
+        if (s != null && (s.InsideWords || s.KeepAbbreviation || s.Raw || s.Confirm || s.AdaptCase || !s.KeepEndChar)) _more.Visible = true;
         _text.Text = (s?.Text ?? "").ReplaceLineEndings("\r\n");
     }
 
@@ -247,17 +366,25 @@ internal sealed class ManagerForm : Form
             MessageBox.Show(this, "Abbreviation must be non-empty and contain no spaces.", AppInfo.Name);
             return;
         }
-        if (Lib.Snippets.Any(x => !ReferenceEquals(x, _current) && x.Abbreviation == abbr))
-        {
-            MessageBox.Show(this, $"\"{abbr}\" already exists.", AppInfo.Name);
+        if (_current == null && Lib.Snippets.Any(x => x.Abbreviation == abbr) &&
+            MessageBox.Show(this, $"\"{abbr}\" already exists. Keep both? You'll be asked which one to use when you type it.",
+                AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes)
             return;
-        }
         var s = _current ?? new Snippet();
         s.Abbreviation = abbr;
         s.Description = _desc.Text.Trim();
         s.Instant = _instant.Checked;
         s.CaseSensitive = _case.Checked;
         s.Enabled = _enabled.Checked;
+        s.Folder = Scope.Norm(_folder.Text);
+        s.AppsMode = (AppsMode)Math.Max(0, _scope.SelectedIndex);
+        s.Apps = _apps.Text.Trim();
+        s.KeepEndChar = _keepEnd.Checked;
+        s.InsideWords = _inside.Checked;
+        s.KeepAbbreviation = _keepAbbr.Checked;
+        s.Raw = _raw.Checked;
+        s.Confirm = _confirm.Checked;
+        s.AdaptCase = _adapt.Checked;
         s.Text = _text.Text.ReplaceLineEndings("\n");
         if (_current == null) Lib.Snippets.Add(s);
         _current = s;
@@ -446,7 +573,19 @@ internal sealed class ManagerForm : Form
             S.ExcludedApps = excluded.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
             SettingsChanged();
         };
+        var menuKey = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, FlatStyle = FlatStyle.Flat, Font = Theme.Body };
+        menuKey.Items.AddRange(new object[] { "Ctrl+Alt+Space", "Ctrl+Shift+Space", "Ctrl+Alt+S", "Ctrl+Alt+Insert", "None" });
+        menuKey.SelectedItem = string.IsNullOrEmpty(S.MenuHotkey) ? "None" : S.MenuHotkey;
+        if (menuKey.SelectedIndex < 0) { menuKey.Items.Insert(0, S.MenuHotkey); menuKey.SelectedIndex = 0; }
+        var menuStatus = Theme.Note(_host.ApplyMenuHotkey(), 600);
+        menuKey.SelectedIndexChanged += (_, _) =>
+        {
+            S.MenuHotkey = menuKey.SelectedItem as string is "None" or null ? "" : (string)menuKey.SelectedItem;
+            menuStatus.Text = _host.ApplyMenuHotkey();
+            SettingsChanged();
+        };
         scroll.Controls.Add(Section("General", startup, encrypt,
+            Row(new Label { Text = "Search and insert a snippet with", AutoSize = true, Margin = new Padding(2, 7, 8, 0) }, menuKey), menuStatus,
             Theme.Caption("DON'T EXPAND OR RECORD CLIPBOARD IN THESE APPS (PROCESS NAMES)"), excluded,
             Theme.Note("Privacy: no network access, no telemetry. Keystrokes live only in a 64-character in-memory buffer and are never written to disk. " +
                        "Windows running as administrator can't be reached unless Abbrevo also runs as administrator.")));

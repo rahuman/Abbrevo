@@ -10,7 +10,40 @@ public sealed class Snippet
     public bool CaseSensitive { get; set; } = true;
     public bool Enabled { get; set; } = true;
 
+    /// <summary>Stable id (usage stats, history). Assigned on load if missing.</summary>
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    /// <summary>Folder path, e.g. "Work/Email". Empty = top level.</summary>
+    public string Folder { get; set; } = "";
+    /// <summary>Where the snippet works. Inherit = use the folder's rule.</summary>
+    public AppsMode AppsMode { get; set; } = AppsMode.Inherit;
+    /// <summary>Comma-separated process names or window-title words.</summary>
+    public string Apps { get; set; } = "";
+
+    // Trigger options
+    /// <summary>Re-insert the space/Enter/punctuation that triggered the expansion.</summary>
+    public bool KeepEndChar { get; set; } = true;
+    /// <summary>Expand even when the abbreviation is inside a word.</summary>
+    public bool InsideWords { get; set; }
+    /// <summary>Leave the typed abbreviation and insert after it.</summary>
+    public bool KeepAbbreviation { get; set; }
+    /// <summary>Insert the text exactly as written: no {variables}.</summary>
+    public bool Raw { get; set; }
+    /// <summary>Ask before expanding.</summary>
+    public bool Confirm { get; set; }
+    /// <summary>Match any case and mirror it: brb → be right back, Brb → Be right back, BRB → BE RIGHT BACK.</summary>
+    public bool AdaptCase { get; set; }
+
     public Snippet Clone() => (Snippet)MemberwiseClone();
+}
+
+public enum AppsMode { Inherit, All, Only, Except }
+
+public sealed class FolderOptions
+{
+    public string Name { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public AppsMode AppsMode { get; set; } = AppsMode.All;
+    public string Apps { get; set; } = "";
 }
 
 public sealed class AppSettings
@@ -32,6 +65,10 @@ public sealed class AppSettings
     public bool ClipboardSkipSecrets { get; set; } = true;
     /// <summary>Hotkey that opens the clipboard picker, e.g. "Ctrl+Alt+V". Empty = none.</summary>
     public string ClipboardHotkey { get; set; } = "Ctrl+Alt+V";
+    /// <summary>Hotkey that opens the searchable snippet menu. Empty = none.</summary>
+    public string MenuHotkey { get; set; } = "Ctrl+Alt+Space";
+    /// <summary>Per-folder on/off and app rules.</summary>
+    public List<FolderOptions> Folders { get; set; } = new();
 
     public BackupMode BackupMode { get; set; } = BackupMode.OnChange;
     /// <summary>Empty = Documents\Abbrevo Backups.</summary>

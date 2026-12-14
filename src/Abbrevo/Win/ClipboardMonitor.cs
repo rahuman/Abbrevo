@@ -10,7 +10,8 @@ namespace Abbrevo.Win;
 /// </summary>
 internal sealed class ClipboardMonitor : NativeWindow, IDisposable
 {
-    private const int WM_CLIPBOARDUPDATE = 0x031D, WM_HOTKEY = 0x0312, HotkeyId = 0xAB01;
+    private const int WM_CLIPBOARDUPDATE = 0x031D, WM_HOTKEY = 0x0312;
+    public const int ClipboardHotkey = 0xAB01, MenuHotkey = 0xAB02;
     [DllImport("user32.dll", SetLastError = true)] private static extern bool AddClipboardFormatListener(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
@@ -26,7 +27,8 @@ internal sealed class ClipboardMonitor : NativeWindow, IDisposable
 
     /// <summary>(text, source process name)</summary>
     public event Action<string, string>? TextCopied;
-    public event Action? HotkeyPressed;
+    /// <summary>Raised with the hotkey id (ClipboardHotkey or MenuHotkey).</summary>
+    public event Action<int>? HotkeyPressed;
     public Func<string, bool> IsExcludedApp { get; set; } = _ => false;
     public bool Enabled { get; set; } = true;
 
@@ -37,11 +39,11 @@ internal sealed class ClipboardMonitor : NativeWindow, IDisposable
     }
 
     /// <summary>Registers e.g. "Ctrl+Alt+V". Returns false if empty, invalid or taken by another app.</summary>
-    public bool SetHotkey(string spec)
+    public bool SetHotkey(int id, string spec)
     {
-        UnregisterHotKey(Handle, HotkeyId);
+        UnregisterHotKey(Handle, id);
         if (!TryParseHotkey(spec, out uint mods, out uint vk)) return false;
-        return RegisterHotKey(Handle, HotkeyId, mods | 0x4000 /* MOD_NOREPEAT */, vk);
+        return RegisterHotKey(Handle, id, mods | 0x4000 /* MOD_NOREPEAT */, vk);
     }
 
     public static bool TryParseHotkey(string spec, out uint mods, out uint vk)
@@ -67,7 +69,7 @@ internal sealed class ClipboardMonitor : NativeWindow, IDisposable
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_CLIPBOARDUPDATE && Enabled) OnClipboardUpdate();
-        else if (m.Msg == WM_HOTKEY && (int)m.WParam == HotkeyId) HotkeyPressed?.Invoke();
+        else if (m.Msg == WM_HOTKEY) HotkeyPressed?.Invoke((int)m.WParam);
         base.WndProc(ref m);
     }
 
@@ -100,7 +102,8 @@ internal sealed class ClipboardMonitor : NativeWindow, IDisposable
     public void Dispose()
     {
         if (Handle == IntPtr.Zero) return;
-        UnregisterHotKey(Handle, HotkeyId);
+        UnregisterHotKey(Handle, ClipboardHotkey);
+        UnregisterHotKey(Handle, MenuHotkey);
         RemoveClipboardFormatListener(Handle);
         DestroyHandle();
     }

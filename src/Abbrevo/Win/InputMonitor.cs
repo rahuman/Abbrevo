@@ -107,6 +107,7 @@ internal sealed class InputMonitor : IDisposable
 
         var fg = GetForegroundWindow();
         if (fg != _lastFg) { _lastFg = fg; _matcher.Reset(); _fgExcluded = IsExcluded(fg); }
+        _matcher.Title = WindowTitle(fg); // browser tabs change the title without changing the window
         if (_fgExcluded) return false;
 
         int vk = (int)k.vkCode;
@@ -150,16 +151,23 @@ internal sealed class InputMonitor : IDisposable
         return false;
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder sb, int max);
+    private readonly StringBuilder _title = new(256);
+
+    private string WindowTitle(IntPtr hwnd)
+    {
+        _title.Clear();
+        GetWindowText(hwnd, _title, 256);
+        return _title.ToString();
+    }
+
     private bool IsExcluded(IntPtr hwnd)
     {
         GetWindowThreadProcessId(hwnd, out uint pid);
-        if (pid == _ownPid) return true; // never expand inside our own editor
-        if (_excluded.Count == 0) return false;
-        try
-        {
-            using var p = Process.GetProcessById((int)pid);
-            return _excluded.Contains(p.ProcessName);
-        }
-        catch { return false; }
+        string name = "";
+        try { using var p = Process.GetProcessById((int)pid); name = p.ProcessName; } catch { }
+        _matcher.Process = name;
+        if (pid == _ownPid) return true; // never expand inside our own windows
+        return name.Length > 0 && _excluded.Contains(name);
     }
 }

@@ -18,6 +18,8 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
     private readonly System.Windows.Forms.Timer _clipSaveTimer = new() { Interval = 3000 };
     private ManagerForm? _manager;
     private ClipboardPicker? _picker;
+    private readonly ExpansionService _expander;
+    private bool _menuOpen;
     private bool _backupErrorShown;
     private HashSet<string> _excluded = new(StringComparer.OrdinalIgnoreCase);
 
@@ -31,24 +33,27 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         _store = store;
         _lib = lib;
 
-        var expander = new ExpansionService(SynchronizationContext.Current!, () => _lib.Settings, _matcher);
+        var expander = _expander = new ExpansionService(SynchronizationContext.Current!, () => _lib.Settings, _matcher);
         _monitor = new InputMonitor(_matcher, expander.OnMatch);
         expander.Monitor = _monitor;
+        EnsureUniqueIds();
         ApplyLibrary();
         _monitor.Start();
 
         _clipMonitor.IsExcludedApp = app => _excluded.Contains(app);
         _clipMonitor.TextCopied += OnTextCopied;
-        _clipMonitor.HotkeyPressed += ShowPicker;
+        _clipMonitor.HotkeyPressed += id => { if (id == ClipboardMonitor.MenuHotkey) ShowSnippetMenu(); else ShowPicker(); };
         _clips.Changed += () => { if (_lib.Settings.ClipboardPersist) { _clipSaveTimer.Stop(); _clipSaveTimer.Start(); } };
         _clipSaveTimer.Tick += (_, _) => { _clipSaveTimer.Stop(); SaveClips(); };
         LoadClips();
         ApplyClipboardSettings();
+        ApplyMenuHotkey();
 
         _pauseItem = new ToolStripMenuItem("&Pause", null, (_, _) => TogglePause());
         var menu = new ContextMenuStrip { Font = Theme.Body, ShowImageMargin = false };
         menu.Items.Add("&Snippets…", null, (_, _) => ShowManager());
         menu.Items.Add("&Clipboard history…", null, (_, _) => ShowPicker());
+        menu.Items.Add("Insert snippet…", null, (_, _) => ShowSnippetMenu());
         menu.Items.Add(_pauseItem);
         menu.Items.Add("Open data &folder", null, (_, _) =>
             System.Diagnostics.Process.Start("explorer.exe", $"\"{AppInfo.DataDir}\""));
@@ -80,10 +85,49 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         if (s.ClipboardPersist) SaveClips();
         else { try { File.Delete(ClipFile); } catch { } }
 
-        if (string.IsNullOrEmpty(s.ClipboardHotkey)) { _clipMonitor.SetHotkey(""); return "No hotkey: open the picker from the tray menu."; }
-        return _clipMonitor.SetHotkey(s.ClipboardHotkey)
+        if (string.IsNullOrEmpty(s.ClipboardHotkey)) { _clipMonitor.SetHotkey(ClipboardMonitor.ClipboardHotkey, ""); return "No hotkey: open the picker from the tray menu."; }
+        return _clipMonitor.SetHotkey(ClipboardMonitor.ClipboardHotkey, s.ClipboardHotkey)
             ? $"Press {s.ClipboardHotkey} in any app to open the clipboard picker."
             : $"{s.ClipboardHotkey} is already used by another app. Pick a different hotkey.";
+    }
+
+    public string ApplyMenuHotkey()
+    {
+        var hk = _lib.Settings.MenuHotkey;
+        if (string.IsNullOrEmpty(hk)) { _clipMonitor.SetHotkey(ClipboardMonitor.MenuHotkey, ""); return "No hotkey: insert snippets from the tray menu."; }
+        return _clipMonitor.SetHotkey(ClipboardMonitor.MenuHotkey, hk)
+            ? $"Press {hk} in any app to search and insert a snippet."
+            : $"{hk} is already used by another app. Pick a different hotkey.";
+    }
+
+    // ── Snippet menu ──
+
+    private void ShowSnippetMenu()
+    {
+        if (_menuOpen || _monitor.Paused) return;
+        var target = Focus.GetForegroundWindow();
+        var (proc, title) = Focus.Describe(target);
+        if (proc.Equals(System.Diagnostics.Process.GetCurrentProcess().ProcessName, StringComparison.OrdinalIgnoreCase)) target = IntPtr.Zero;
+        var list = Scope.Resolve(_lib.Snippets, _lib.Settings.Folders)
+            .Where(s => target == IntPtr.Zero || Scope.Allows(s.AppsMode, s.Apps, proc, title)).ToList();
+        _menuOpen = true;
+        try
+        {
+            using var menu = new SnippetMenu();
+            menu.SetSnippets(list);
+            Focus.PlaceNear(menu, Focus.CaretOrMouse());
+            if (menu.ShowDialog() == DialogResult.OK && menu.Chosen != null && target != IntPtr.Zero)
+                _expander.Insert(menu.Chosen, target);
+            else if (menu.Chosen != null) Clipboard.SetText(menu.Chosen.Text);
+        }
+        finally { _menuOpen = false; }
+    }
+
+    private void EnsureUniqueIds()
+    {
+        var seen = new HashSet<string>();
+        foreach (var s in _lib.Snippets)
+            if (string.IsNullOrEmpty(s.Id) || !seen.Add(s.Id)) { s.Id = Guid.NewGuid().ToString("N"); seen.Add(s.Id); }
     }
 
     private void ShowPicker()
@@ -180,7 +224,7 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
 
     private void ApplyLibrary()
     {
-        _matcher.Configure(_lib.Snippets, _lib.Settings.EndChars);
+        _matcher.Configure(Scope.Resolve(_lib.Snippets, _lib.Settings.Folders), _lib.Settings.EndChars);
         _monitor.SetExcludedApps(_lib.Settings.ExcludedApps);
         _excluded = new HashSet<string>(_lib.Settings.ExcludedApps.Select(n => n.Trim().Replace(".exe", "", StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase);
     }
