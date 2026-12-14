@@ -42,12 +42,12 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
 
         _clipMonitor.IsExcludedApp = app => _excluded.Contains(app);
         _clipMonitor.TextCopied += OnTextCopied;
-        _clipMonitor.HotkeyPressed += id => { if (id == ClipboardMonitor.MenuHotkey) ShowSnippetMenu(); else ShowPicker(); };
+        _clipMonitor.HotkeyPressed += OnHotkey;
         _clips.Changed += () => { if (_lib.Settings.ClipboardPersist) { _clipSaveTimer.Stop(); _clipSaveTimer.Start(); } };
         _clipSaveTimer.Tick += (_, _) => { _clipSaveTimer.Stop(); SaveClips(); };
         LoadClips();
         ApplyClipboardSettings();
-        ApplyMenuHotkey();
+        foreach (var g in Globals) ApplyHotkey(g.Id);
 
         _pauseItem = new ToolStripMenuItem("&Pause", null, (_, _) => TogglePause());
         var menu = new ContextMenuStrip { Font = Theme.Body, ShowImageMargin = false };
@@ -85,19 +85,36 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         if (s.ClipboardPersist) SaveClips();
         else { try { File.Delete(ClipFile); } catch { } }
 
-        if (string.IsNullOrEmpty(s.ClipboardHotkey)) { _clipMonitor.SetHotkey(ClipboardMonitor.ClipboardHotkey, ""); return "No hotkey: open the picker from the tray menu."; }
-        return _clipMonitor.SetHotkey(ClipboardMonitor.ClipboardHotkey, s.ClipboardHotkey)
-            ? $"Press {s.ClipboardHotkey} in any app to open the clipboard picker."
-            : $"{s.ClipboardHotkey} is already used by another app. Pick a different hotkey.";
+        var status = ApplyHotkey(Shortcuts.Clipboard);
+        return string.IsNullOrEmpty(s.ClipboardHotkey) || status != "Works in any app."
+            ? status + " Change it in Settings → Shortcuts."
+            : $"Press {Shortcuts.Display(s.ClipboardHotkey)} in any app to open the picker. Change it in Settings → Shortcuts.";
     }
 
-    public string ApplyMenuHotkey()
+    private static readonly (string Id, int Win, string Off)[] Globals =
     {
-        var hk = _lib.Settings.MenuHotkey;
-        if (string.IsNullOrEmpty(hk)) { _clipMonitor.SetHotkey(ClipboardMonitor.MenuHotkey, ""); return "No hotkey: insert snippets from the tray menu."; }
-        return _clipMonitor.SetHotkey(ClipboardMonitor.MenuHotkey, hk)
-            ? $"Press {hk} in any app to search and insert a snippet."
-            : $"{hk} is already used by another app. Pick a different hotkey.";
+        (Shortcuts.Clipboard, ClipboardMonitor.ClipboardHotkey, "open the picker from the tray menu"),
+        (Shortcuts.Menu, ClipboardMonitor.MenuHotkey, "insert snippets from the tray menu"),
+        (Shortcuts.Pause, ClipboardMonitor.PauseHotkey, "pause from the tray menu"),
+        (Shortcuts.Manager, ClipboardMonitor.ManagerHotkey, "double-click the tray icon"),
+    };
+
+    /// <summary>(Re)registers one global shortcut; returns a status line for the settings page.</summary>
+    public string ApplyHotkey(string id)
+    {
+        var g = Globals.First(x => x.Id == id);
+        var hk = Shortcuts.Get(_lib.Settings, id);
+        if (string.IsNullOrEmpty(hk)) { _clipMonitor.SetHotkey(g.Win, ""); return $"Off: {g.Off}."; }
+        if (!Shortcuts.HasModifier(hk)) { _clipMonitor.SetHotkey(g.Win, ""); return "Needs Ctrl, Alt or Shift so it doesn't block normal typing."; }
+        return _clipMonitor.SetHotkey(g.Win, hk) ? "Works in any app." : $"{Shortcuts.Display(hk)} is taken by another app. Pick a different one.";
+    }
+
+    private void OnHotkey(int id)
+    {
+        if (id == ClipboardMonitor.MenuHotkey) ShowSnippetMenu();
+        else if (id == ClipboardMonitor.ClipboardHotkey) ShowPicker();
+        else if (id == ClipboardMonitor.PauseHotkey) TogglePause();
+        else if (id == ClipboardMonitor.ManagerHotkey) ShowManager();
     }
 
     // ── Snippet menu ──
@@ -133,7 +150,7 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
     private void ShowPicker()
     {
         if (!_lib.Settings.ClipboardEnabled && _clips.Items.Count == 0) { ShowManager(); _manager?.ShowClipboardTab(); return; }
-        _picker ??= new ClipboardPicker(_clips);
+        _picker ??= new ClipboardPicker(_clips, () => _lib.Settings);
         _picker.Popup();
     }
 

@@ -67,6 +67,8 @@ public sealed class AppSettings
     public string ClipboardHotkey { get; set; } = "Ctrl+Alt+V";
     /// <summary>Hotkey that opens the searchable snippet menu. Empty = none.</summary>
     public string MenuHotkey { get; set; } = "Ctrl+Alt+Space";
+    /// <summary>Changed shortcuts by id (see Shortcuts.All); missing = default, "" = off.</summary>
+    public Dictionary<string, string> Shortcuts { get; set; } = new();
     /// <summary>Per-folder on/off and app rules.</summary>
     public List<FolderOptions> Folders { get; set; } = new();
 

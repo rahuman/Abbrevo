@@ -6,7 +6,7 @@ namespace Abbrevo.UI;
 
 /// <summary>
 /// Pop-up opened by the hotkey: search, pick, paste into the app you were using.
-/// Enter pastes · Ctrl+1–9 pastes that item · Ctrl+P pins · Ctrl+Delete removes · Esc closes.
+/// Enter pastes · quick-paste 1–9, pin and remove use the shortcuts set in Settings · Esc closes.
 /// </summary>
 internal sealed class ClipboardPicker : Form
 {
@@ -14,13 +14,15 @@ internal sealed class ClipboardPicker : Form
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
 
     private readonly ClipboardHistory _clips;
+    private readonly Func<AppSettings> _settings;
+    private readonly Label _hint;
     private readonly InputBox _search = new(placeholder: "Search clipboard");
     private readonly RichList _list = new() { Dock = DockStyle.Fill, MonoPrimary = true, ItemHeight = 46 };
     private IntPtr _target;
 
-    public ClipboardPicker(ClipboardHistory clips)
+    public ClipboardPicker(ClipboardHistory clips, Func<AppSettings> settings)
     {
-        _clips = clips;
+        _clips = clips; _settings = settings;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -37,11 +39,12 @@ internal sealed class ClipboardPicker : Form
         {
             int i = _list.Items.IndexOf(o);
             var pin = ((ClipEntry)o).Pinned ? "pinned  " : "";
-            return pin + (i < 9 ? $"Ctrl+{i + 1}" : "");
+            var qp = Shortcuts.Get(_settings(), Shortcuts.QuickPaste);
+            return pin + (i < 9 && qp.Length > 0 ? $"{qp}+{i + 1}" : "");
         };
         _list.Click += (_, _) => PasteSelected();
 
-        var hint = Theme.Note("Enter paste · Ctrl+1–9 quick paste · Ctrl+P pin · Ctrl+Del remove · Esc close");
+        var hint = _hint = Theme.Note("", 440);
         hint.Dock = DockStyle.Bottom; hint.Padding = new Padding(4, 6, 0, 0);
         _search.Dock = DockStyle.Top;
         Controls.Add(_list);
@@ -69,6 +72,9 @@ internal sealed class ClipboardPicker : Form
     {
         _target = GetForegroundWindow();
         _search.Text = "";
+        var cfg = _settings();
+        string K(string id) => Shortcuts.Display(Shortcuts.Get(cfg, id), id);
+        _hint.Text = $"Enter paste · {K(Shortcuts.QuickPaste)} quick paste · {K(Shortcuts.Pin)} pin · {K(Shortcuts.ClipRemove)} remove · Esc close";
         Fill();
         var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
         var p = Cursor.Position;
@@ -89,22 +95,32 @@ internal sealed class ClipboardPicker : Form
 
     private void OnKey(object? sender, KeyEventArgs e)
     {
+        var s = _settings();
+        int quick = KeySpec.QuickPasteIndex(e, s);
+        if (quick >= 0)
+        {
+            if (quick < _list.Items.Count) { _list.SelectedIndex = quick; PasteSelected(); }
+            e.Handled = e.SuppressKeyPress = true;
+            return;
+        }
+        if (KeySpec.Is(e, s, Shortcuts.Pin))
+        {
+            if (_list.SelectedItem is ClipEntry c) { _clips.TogglePin(c); _list.Invalidate(); }
+            e.Handled = e.SuppressKeyPress = true;
+            return;
+        }
+        if (KeySpec.Is(e, s, Shortcuts.ClipRemove))
+        {
+            if (_list.SelectedItem is ClipEntry d) { int at = _list.SelectedIndex; _clips.Remove(d); Fill(); if (_list.Items.Count > 0) _list.SelectedIndex = Math.Min(at, _list.Items.Count - 1); }
+            e.Handled = e.SuppressKeyPress = true;
+            return;
+        }
         switch (e.KeyCode)
         {
             case Keys.Escape: Hide(); break;
             case Keys.Enter: PasteSelected(); break;
             case Keys.Down when _list.Items.Count > 0: _list.SelectedIndex = Math.Min(_list.Items.Count - 1, _list.SelectedIndex + 1); break;
             case Keys.Up when _list.Items.Count > 0: _list.SelectedIndex = Math.Max(0, _list.SelectedIndex - 1); break;
-            case >= Keys.D1 and <= Keys.D9 when e.Control:
-                int i = e.KeyCode - Keys.D1;
-                if (i < _list.Items.Count) { _list.SelectedIndex = i; PasteSelected(); }
-                break;
-            case Keys.P when e.Control:
-                if (_list.SelectedItem is ClipEntry c) { _clips.TogglePin(c); _list.Invalidate(); }
-                break;
-            case Keys.Delete when e.Control:
-                if (_list.SelectedItem is ClipEntry d) { int at = _list.SelectedIndex; _clips.Remove(d); Fill(); if (_list.Items.Count > 0) _list.SelectedIndex = Math.Min(at, _list.Items.Count - 1); }
-                break;
             default: return;
         }
         e.Handled = e.SuppressKeyPress = true;

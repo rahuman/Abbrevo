@@ -27,6 +27,8 @@ internal sealed class ManagerForm : Form
     private readonly Label _editorTitle = Theme.Heading("New snippet");
     private readonly InputBox _folder = new(placeholder: "None") { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 10, 6) };
     private readonly ToolTip _tips = new() { InitialDelay = 300 };
+    private readonly Label _editorHint = Theme.Note("");
+    private PillButton? _newBtn, _delBtn;
     private readonly ComboBox _folderFilter = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Font = Theme.Body, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 4) };
     private readonly ComboBox _scope = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Font = Theme.Body, Width = 190, Margin = new Padding(0, 4, 8, 0) };
     private readonly InputBox _apps = new(placeholder: "Process names or title words, e.g. outlook, Gmail") { Width = 340 };
@@ -69,9 +71,10 @@ internal sealed class ManagerForm : Form
 
         KeyDown += (_, e) =>
         {
-            if (e.Control && e.KeyCode == Keys.S && _tabs.SelectedIndex == 0) { SaveCurrent(); e.SuppressKeyPress = true; }
-            if (e.Control && e.KeyCode == Keys.N && _tabs.SelectedIndex == 0) { NewSnippet(); e.SuppressKeyPress = true; }
-            if (e.Control && e.KeyCode == Keys.F) { (_tabs.SelectedIndex == 1 ? _clipSearch : _search).Box.Focus(); e.SuppressKeyPress = true; }
+            if (DeepFocus() is HotkeyBox) return; // recording a shortcut
+            if (_tabs.SelectedIndex == 0 && KeySpec.Is(e, S, Shortcuts.Save)) { SaveCurrent(); e.Handled = e.SuppressKeyPress = true; }
+            else if (_tabs.SelectedIndex == 0 && KeySpec.Is(e, S, Shortcuts.New)) { NewSnippet(); e.Handled = e.SuppressKeyPress = true; }
+            else if (_tabs.SelectedIndex < 2 && KeySpec.Is(e, S, Shortcuts.Find)) { (_tabs.SelectedIndex == 1 ? _clipSearch : _search).Box.Focus(); e.Handled = e.SuppressKeyPress = true; }
         };
 
         _host.Clips.Changed += OnClipsChanged;
@@ -91,6 +94,23 @@ internal sealed class ManagerForm : Form
             if (_settingsDebounce.Enabled) { _settingsDebounce.Stop(); _host.Save(); }
             WindowSettings.Save(this, 0);
         };
+    }
+
+    private Control? DeepFocus()
+    {
+        Control? c = ActiveControl;
+        while (c is ContainerControl cc && cc.ActiveControl != null) c = cc.ActiveControl;
+        return c;
+    }
+
+    private string K(string id) => Shortcuts.Display(Shortcuts.Get(S, id), id);
+
+    /// <summary>Hints and tooltips that mention shortcuts follow the user's choices.</summary>
+    private void RefreshShortcutHints()
+    {
+        _editorHint.Text = $"{K(Shortcuts.Save)} save · {K(Shortcuts.New)} new · {K(Shortcuts.Toggle)} toggles the selected snippet";
+        if (_newBtn != null) _tips.SetToolTip(_newBtn, $"New snippet ({K(Shortcuts.New)})");
+        if (_delBtn != null) _tips.SetToolTip(_delBtn, $"Delete snippet ({K(Shortcuts.Delete)})");
     }
 
     public void ShowClipboardTab() => _tabs.SelectedIndex = 1;
@@ -136,8 +156,8 @@ internal sealed class ManagerForm : Form
         _list.SelectedIndexChanged += (_, _) => { if (_list.SelectedItem is Snippet s && !ReferenceEquals(s, _current)) Edit(s); };
         _list.KeyDown += (_, e) =>
         {
-            if (e.KeyCode == Keys.Space && _list.SelectedItem is Snippet s) { s.Enabled = !s.Enabled; _enabled.Checked = s.Enabled; _host.Save(); _list.Invalidate(); e.Handled = true; }
-            if (e.KeyCode == Keys.Delete) DeleteCurrent();
+            if (KeySpec.Is(e, S, Shortcuts.Toggle) && _list.SelectedItem is Snippet s) { s.Enabled = !s.Enabled; _enabled.Checked = s.Enabled; _host.Save(); _list.Invalidate(); e.Handled = e.SuppressKeyPress = true; }
+            else if (KeySpec.Is(e, S, Shortcuts.Delete)) { DeleteCurrent(); e.Handled = true; }
         };
         _search.Box.TextChanged += (_, _) => RefreshList();
         _folderFilter.SelectedIndexChanged += (_, _) => RefreshList();
@@ -155,9 +175,9 @@ internal sealed class ManagerForm : Form
         lg.Controls.Add(_search, 0, 0);
         lg.Controls.Add(_folderFilter, 0, 1);
         lg.Controls.Add(_list, 0, 2);
-        var newBtn = PillButton.Icon("\uE710", "New snippet (Ctrl+N)", _tips, ButtonKind.Primary);
+        var newBtn = _newBtn = PillButton.Icon("\uE710", "New snippet", _tips, ButtonKind.Primary);
         var wizBtn = PillButton.Icon("\uE945", "Build a snippet step by step", _tips);
-        var delBtn = PillButton.Icon("\uE74D", "Delete snippet (Del)", _tips, ButtonKind.Danger);
+        var delBtn = _delBtn = PillButton.Icon("\uE74D", "Delete snippet", _tips, ButtonKind.Danger);
         var moreBtn = PillButton.Icon("\uE712", "Folders, import, export, print", _tips);
         newBtn.Click += (_, _) => NewSnippet();
         wizBtn.Click += (_, _) => RunWizard();
@@ -208,7 +228,7 @@ internal sealed class ManagerForm : Form
         insertVar.Click += (_, _) => VariableMenu.Create(_text.Box).Show(insertVar, new Point(0, insertVar.Height));
         var save = new PillButton("Save", ButtonKind.Primary);
         save.Click += (_, _) => SaveCurrent();
-        var hint = Theme.Note("Ctrl+S save · Ctrl+N new · Space toggles the selected snippet");
+        var hint = _editorHint;
         hint.Anchor = AnchorStyles.Left; hint.Margin = new Padding(8, 10, 0, 0);
         var bottom = Grid(3, 1);
         bottom.AutoSize = true;
@@ -481,10 +501,6 @@ internal sealed class ManagerForm : Form
         var persist = new ToggleSwitch("Remember after restart (encrypted)") { Checked = S.ClipboardPersist };
         var secrets = new ToggleSwitch("Skip passwords and keys") { Checked = S.ClipboardSkipSecrets };
         var max = new NumericUpDown { Minimum = 5, Maximum = 1000, Value = Math.Clamp(S.ClipboardMax, 5, 1000), Width = 80, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body };
-        var hotkey = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, FlatStyle = FlatStyle.Flat, Font = Theme.Body };
-        hotkey.Items.AddRange(new object[] { "Ctrl+Alt+V", "Ctrl+Shift+V", "Ctrl+Alt+C", "Ctrl+Shift+Space", "None" });
-        hotkey.SelectedItem = string.IsNullOrEmpty(S.ClipboardHotkey) ? "None" : S.ClipboardHotkey;
-        if (hotkey.SelectedIndex < 0) { hotkey.Items.Insert(0, S.ClipboardHotkey); hotkey.SelectedIndex = 0; }
         var clear = new PillButton("Clear history", ButtonKind.Danger);
 
         void Apply()
@@ -493,7 +509,6 @@ internal sealed class ManagerForm : Form
             S.ClipboardPersist = persist.Checked;
             S.ClipboardSkipSecrets = secrets.Checked;
             S.ClipboardMax = (int)max.Value;
-            S.ClipboardHotkey = hotkey.SelectedItem as string is "None" or null ? "" : (string)hotkey.SelectedItem;
             _hotkeyStatus.Text = _host.ApplyClipboardSettings();
             SettingsChanged();
         }
@@ -501,7 +516,6 @@ internal sealed class ManagerForm : Form
         persist.CheckedChanged += (_, _) => Apply();
         secrets.CheckedChanged += (_, _) => Apply();
         max.ValueChanged += (_, _) => Apply();
-        hotkey.SelectedIndexChanged += (_, _) => Apply();
         clear.Click += (_, _) =>
         {
             if (MessageBox.Show(this, "Clear clipboard history? Pinned items are kept.", AppInfo.Name, MessageBoxButtons.YesNo) == DialogResult.Yes)
@@ -513,8 +527,7 @@ internal sealed class ManagerForm : Form
         f.Controls.Add(secrets);
         f.Controls.Add(persist);
         var keepLbl = new Label { Text = "Keep newest", AutoSize = true, Margin = new Padding(2, 7, 6, 0) };
-        var hkLbl = new Label { Text = "Open picker with", AutoSize = true, Margin = new Padding(18, 7, 6, 0) };
-        f.Controls.Add(Row(keepLbl, max, hkLbl, hotkey));
+        f.Controls.Add(Row(keepLbl, max));
         f.Controls.Add(_hotkeyStatus);
         f.Controls.Add(Theme.Note("History stays on this PC, per Windows user. Password managers and Windows \"private\" copies are never recorded, and excluded apps are skipped.", 380));
         f.Controls.Add(clear);
@@ -552,6 +565,57 @@ internal sealed class ManagerForm : Form
 
     // ───────────────────────── Settings ─────────────────────────
 
+    private Control BuildShortcuts()
+    {
+        var f = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Color.Transparent, Margin = Padding.Empty };
+        f.Controls.Add(Theme.Note("Click a shortcut and press the new keys. Shortcuts marked \"Anywhere\" work in every app and need Ctrl, Alt or Shift.", 640));
+        var conflicts = Theme.Note("", 640);
+        conflicts.ForeColor = Theme.Danger;
+        var rows = new List<(ShortcutDef Def, HotkeyBox Box, Label Status)>();
+
+        void Refresh()
+        {
+            foreach (var (d, box, status) in rows)
+            {
+                box.Spec = Shortcuts.Get(S, d.Id);
+                status.Text = d.Global ? _host.ApplyHotkey(d.Id) : d.Where;
+                status.ForeColor = d.Global && !status.Text.StartsWith("Works") && !status.Text.StartsWith("Off") ? Theme.Danger : Theme.Secondary;
+            }
+            var c = Shortcuts.Conflicts(S);
+            conflicts.Text = c.Count == 0 ? "" : "Clash: " + string.Join("; ", c.Select(x => $"{x.A.Label} and {x.B.Label} both use {K(x.A.Id)}"));
+            conflicts.Visible = c.Count > 0;
+            RefreshShortcutHints();
+        }
+
+        foreach (var d in Shortcuts.All)
+        {
+            var label = new Label { Text = d.Label, AutoSize = false, Width = LogicalToDeviceUnits(250), Height = 32, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(2, 2, 8, 2), BackColor = Color.Transparent };
+            var box = new HotkeyBox(d.Id);
+            var off = PillButton.Icon("\uE711", "Turn off", _tips, ButtonKind.Plain);
+            var reset = PillButton.Icon("\uE777", $"Default: {Shortcuts.Display(d.Default, d.Id)}", _tips, ButtonKind.Plain);
+            var status = Theme.Note("", 220);
+            status.Margin = new Padding(6, 9, 0, 0);
+            var id = d.Id;
+            box.Recorded += spec => { Shortcuts.Set(S, id, spec); Refresh(); SettingsChanged(); };
+            off.Click += (_, _) => { Shortcuts.Set(S, id, ""); Refresh(); SettingsChanged(); };
+            reset.Click += (_, _) => { Shortcuts.Set(S, id, Shortcuts.Def(id).Default); Refresh(); SettingsChanged(); };
+            var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.Transparent, Margin = new Padding(0, 1, 0, 1) };
+            row.Controls.AddRange(new Control[] { label, box, off, reset, status });
+            f.Controls.Add(row);
+            rows.Add((d, box, status));
+        }
+        var resetAll = new PillButton("Reset all to defaults");
+        resetAll.Click += (_, _) =>
+        {
+            if (MessageBox.Show(this, "Put every shortcut back to its default?", AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            Shortcuts.ResetAll(S); Refresh(); SettingsChanged();
+        };
+        f.Controls.Add(conflicts);
+        f.Controls.Add(resetAll);
+        Load += (_, _) => Refresh();
+        return f;
+    }
+
     private Control BuildSettingsPage()
     {
         var scroll = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Theme.Canvas, Padding = new Padding(0, 0, 0, 12) };
@@ -576,22 +640,12 @@ internal sealed class ManagerForm : Form
             S.ExcludedApps = excluded.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
             SettingsChanged();
         };
-        var menuKey = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, FlatStyle = FlatStyle.Flat, Font = Theme.Body };
-        menuKey.Items.AddRange(new object[] { "Ctrl+Alt+Space", "Ctrl+Shift+Space", "Ctrl+Alt+S", "Ctrl+Alt+Insert", "None" });
-        menuKey.SelectedItem = string.IsNullOrEmpty(S.MenuHotkey) ? "None" : S.MenuHotkey;
-        if (menuKey.SelectedIndex < 0) { menuKey.Items.Insert(0, S.MenuHotkey); menuKey.SelectedIndex = 0; }
-        var menuStatus = Theme.Note(_host.ApplyMenuHotkey(), 600);
-        menuKey.SelectedIndexChanged += (_, _) =>
-        {
-            S.MenuHotkey = menuKey.SelectedItem as string is "None" or null ? "" : (string)menuKey.SelectedItem;
-            menuStatus.Text = _host.ApplyMenuHotkey();
-            SettingsChanged();
-        };
         scroll.Controls.Add(Section("General", startup, encrypt,
-            Row(new Label { Text = "Search and insert a snippet with", AutoSize = true, Margin = new Padding(2, 7, 8, 0) }, menuKey), menuStatus,
             Theme.Caption("DON'T EXPAND OR RECORD CLIPBOARD IN THESE APPS (PROCESS NAMES)"), excluded,
             Theme.Note("Privacy: no network access, no telemetry. Keystrokes live only in a 64-character in-memory buffer and are never written to disk. " +
                        "Windows running as administrator can't be reached unless Abbrevo also runs as administrator.")));
+
+        scroll.Controls.Add(Section("Shortcuts", BuildShortcuts()));
 
         // Typing
         var keyDelay = new NumericUpDown { Minimum = 0, Maximum = 100, Value = Math.Clamp(S.KeyDelayMs, 0, 100), Width = 80, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body };

@@ -111,3 +111,49 @@ public class P1Tests
     [Fact]
     public void HtmlIsEscaped() => Assert.DoesNotContain("<script>", SnippetIO.ToHtml(new[] { new Snippet { Abbreviation = "x", Text = "<script>" } }, "t"));
 }
+
+public class ShortcutTests
+{
+    [Theory]
+    [InlineData("alt + ctrl+v", "Ctrl+Alt+V")]
+    [InlineData("Shift+Control+space", "Ctrl+Shift+Space")]
+    [InlineData("", "")]
+    public void Normalizes(string input, string expected) => Assert.Equal(expected, Abbrevo.Core.Shortcuts.Normalize(input));
+
+    [Fact]
+    public void DefaultsAndOverrides()
+    {
+        var s = new Abbrevo.Core.AppSettings();
+        Assert.Equal("Ctrl+S", Abbrevo.Core.Shortcuts.Get(s, "save"));
+        Abbrevo.Core.Shortcuts.Set(s, "save", "ctrl+shift+s");
+        Assert.Equal("Ctrl+Shift+S", Abbrevo.Core.Shortcuts.Get(s, "save"));
+        Abbrevo.Core.Shortcuts.Set(s, "clipboard", "Ctrl+Alt+C");
+        Assert.Equal("Ctrl+Alt+C", s.ClipboardHotkey);
+        Abbrevo.Core.Shortcuts.ResetAll(s);
+        Assert.Empty(s.Shortcuts);
+        Assert.Equal("Ctrl+Alt+V", s.ClipboardHotkey);
+    }
+
+    [Fact]
+    public void FindsConflicts()
+    {
+        var s = new Abbrevo.Core.AppSettings();
+        Assert.Empty(Abbrevo.Core.Shortcuts.Conflicts(s));
+        Abbrevo.Core.Shortcuts.Set(s, "new", "Ctrl+S");          // same window as save
+        Abbrevo.Core.Shortcuts.Set(s, "pin", "Ctrl+F");          // different window from find: fine
+        var c = Abbrevo.Core.Shortcuts.Conflicts(s);
+        Assert.Single(c);
+        Assert.Equal("save", c[0].A.Id);
+        Abbrevo.Core.Shortcuts.Set(s, "pause", "Ctrl+P");        // global clashes with picker's pin? pin is now Ctrl+F
+        Abbrevo.Core.Shortcuts.Set(s, "pin", "Ctrl+P");
+        Assert.Equal(2, Abbrevo.Core.Shortcuts.Conflicts(s).Count);
+    }
+
+    [Fact]
+    public void DisplaysFriendlyNames()
+    {
+        Assert.Equal("Ctrl+1", Abbrevo.Core.Shortcuts.Display("Ctrl+D1"));
+        Assert.Equal("None", Abbrevo.Core.Shortcuts.Display(""));
+        Assert.Equal("Alt+1–9", Abbrevo.Core.Shortcuts.Display("Alt", "quickPaste"));
+    }
+}

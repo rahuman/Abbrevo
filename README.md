@@ -64,7 +64,14 @@ Abbrevo keeps a history of text you copy. Press **Ctrl+Alt+V** (configurable) in
 | Ctrl+Delete | Remove |
 | Esc | Close |
 
-The Clipboard tab shows the full history with a preview, plus options: keep history on/off, how many items, hotkey, skip passwords and keys, and *remember after restart* (off by default; when on, the history is stored encrypted with DPAPI).
+(Default keys shown; quick paste, pin and remove can be changed.)
+
+## Shortcuts
+Settings → Shortcuts: click a shortcut and press the new keys, turn it off, or reset it. Abbrevo warns about clashes.
+Global (work in any app): clipboard picker, search and insert, pause/resume, open the window (last two off by default).
+In-app: save, new, search, toggle, delete, and the clipboard picker keys.
+
+The Clipboard tab shows the full history with a preview, plus options: keep history on/off, how many items, skip passwords and keys, and *remember after restart* (off by default; when on, the history is stored encrypted with DPAPI).
 
 Never recorded: copies from password managers and other apps that mark content as private (Windows clipboard-history flags), copies in excluded apps, and (by default) text that looks like a password or API key. Pause in the tray menu also pauses clipboard history.
 
