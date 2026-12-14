@@ -3,18 +3,28 @@ using Abbrevo.Win;
 
 namespace Abbrevo.UI;
 
-internal sealed class TrayContext : ApplicationContext
+internal sealed class TrayContext : ApplicationContext, IAppHost
 {
     private readonly SnippetStore _store;
-    private readonly SnippetLibrary _lib;
+    private SnippetLibrary _lib;
     private readonly Matcher _matcher = new();
     private readonly InputMonitor _monitor;
+    private readonly ClipboardMonitor _clipMonitor = new();
+    private readonly ClipboardHistory _clips = new();
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _pauseItem;
     private readonly Icon _iconOn = AppIcon.Create(false), _iconOff = AppIcon.Create(true);
-    private ManagerForm? _manager;
     private readonly System.Windows.Forms.Timer _backupTimer = new() { Interval = 30 * 60 * 1000 };
+    private readonly System.Windows.Forms.Timer _clipSaveTimer = new() { Interval = 3000 };
+    private ManagerForm? _manager;
+    private ClipboardPicker? _picker;
     private bool _backupErrorShown;
+    private HashSet<string> _excluded = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string ClipFile => Path.Combine(AppInfo.DataDir, "clipboard.dat");
+
+    public SnippetLibrary Library => _lib;
+    public ClipboardHistory Clips => _clips;
 
     public TrayContext(SnippetStore store, SnippetLibrary lib)
     {
@@ -27,12 +37,21 @@ internal sealed class TrayContext : ApplicationContext
         ApplyLibrary();
         _monitor.Start();
 
+        _clipMonitor.IsExcludedApp = app => _excluded.Contains(app);
+        _clipMonitor.TextCopied += OnTextCopied;
+        _clipMonitor.HotkeyPressed += ShowPicker;
+        _clips.Changed += () => { if (_lib.Settings.ClipboardPersist) { _clipSaveTimer.Stop(); _clipSaveTimer.Start(); } };
+        _clipSaveTimer.Tick += (_, _) => { _clipSaveTimer.Stop(); SaveClips(); };
+        LoadClips();
+        ApplyClipboardSettings();
+
         _pauseItem = new ToolStripMenuItem("&Pause", null, (_, _) => TogglePause());
-        var menu = new ContextMenuStrip();
+        var menu = new ContextMenuStrip { Font = Theme.Body, ShowImageMargin = false };
         menu.Items.Add("&Snippets…", null, (_, _) => ShowManager());
+        menu.Items.Add("&Clipboard history…", null, (_, _) => ShowPicker());
         menu.Items.Add(_pauseItem);
         menu.Items.Add("Open data &folder", null, (_, _) =>
-            System.Diagnostics.Process.Start("explorer.exe", $"\"{Path.GetDirectoryName(_store.Path)}\""));
+            System.Diagnostics.Process.Start("explorer.exe", $"\"{AppInfo.DataDir}\""));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("E&xit", null, (_, _) => ExitThread());
 
@@ -44,12 +63,64 @@ internal sealed class TrayContext : ApplicationContext
         ScheduledBackup();
     }
 
+    // ── Clipboard ──
+
+    private void OnTextCopied(string text, string app)
+    {
+        if (_monitor.Paused || !_lib.Settings.ClipboardEnabled) return;
+        if (_lib.Settings.ClipboardSkipSecrets && ClipboardHistory.LooksSecret(text)) return;
+        _clips.Add(text, app, DateTime.UtcNow);
+    }
+
+    public string ApplyClipboardSettings()
+    {
+        var s = _lib.Settings;
+        _clips.Max = Math.Max(5, s.ClipboardMax);
+        _clipMonitor.Enabled = s.ClipboardEnabled;
+        if (s.ClipboardPersist) SaveClips();
+        else { try { File.Delete(ClipFile); } catch { } }
+
+        if (string.IsNullOrEmpty(s.ClipboardHotkey)) { _clipMonitor.SetHotkey(""); return "No hotkey: open the picker from the tray menu."; }
+        return _clipMonitor.SetHotkey(s.ClipboardHotkey)
+            ? $"Press {s.ClipboardHotkey} in any app to open the clipboard picker."
+            : $"{s.ClipboardHotkey} is already used by another app. Pick a different hotkey.";
+    }
+
+    private void ShowPicker()
+    {
+        if (!_lib.Settings.ClipboardEnabled && _clips.Items.Count == 0) { ShowManager(); _manager?.ShowClipboardTab(); return; }
+        _picker ??= new ClipboardPicker(_clips);
+        _picker.Popup();
+    }
+
+    private void LoadClips()
+    {
+        if (!_lib.Settings.ClipboardPersist || !File.Exists(ClipFile)) return;
+        try { _clips.Load(Dpapi.Unprotect(File.ReadAllBytes(ClipFile))); } catch { /* unreadable (other account/corrupt): start empty */ }
+    }
+
+    private void SaveClips()
+    {
+        if (!_lib.Settings.ClipboardPersist) return;
+        try
+        {
+            Directory.CreateDirectory(AppInfo.DataDir);
+            var tmp = ClipFile + ".tmp";
+            File.WriteAllBytes(tmp, Dpapi.Protect(_clips.Serialize())); // always encrypted
+            File.Move(tmp, ClipFile, overwrite: true);
+        }
+        catch { }
+    }
+
+    // ── Backups ──
+
     private void ScheduledBackup()
     {
         if (BackupService.IsDue(_lib.Settings.BackupMode, _lib.Settings.LastBackupUtc, DateTime.UtcNow)) TryBackup(silent: true);
     }
 
-    /// <summary>Copies the saved library file to the backup folder. Returns the new file path, or null on failure.</summary>
+    public string? BackupNow() => TryBackup(silent: false);
+
     private string? TryBackup(bool silent)
     {
         try
@@ -75,22 +146,21 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    /// <summary>Replaces snippets and settings with a backup's (keeping the current backup settings). Backs up the current state first.</summary>
-    private bool Restore(string path)
+    public void Restore(string path)
     {
         SnippetLibrary restored;
         try { restored = _store.LoadFrom(path); }
         catch (Exception ex)
         {
             MessageBox.Show($"Can't read this backup:\n{ex.Message}\n\nEncrypted backups can only be restored by the same Windows account.", AppInfo.Name);
-            return false;
+            return;
         }
         if (MessageBox.Show($"Replace your {_lib.Snippets.Count} snippets with the {restored.Snippets.Count} in this backup?\n\n" +
                             "Your current snippets are backed up first.", AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-            return false;
+            return;
         if (TryBackup(silent: false) == null &&
             MessageBox.Show("Could not back up the current snippets. Restore anyway?", AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes)
-            return false;
+            return;
 
         var keep = _lib.Settings;
         restored.Settings.BackupMode = keep.BackupMode;
@@ -100,19 +170,24 @@ internal sealed class TrayContext : ApplicationContext
         restored.Settings.Encrypt = keep.Encrypt;
         _lib.Snippets = restored.Snippets;
         _lib.Settings = restored.Settings;
-        Save(backup: false);
-        return true;
+        SaveCore(backup: false);
+        ApplyClipboardSettings();
+        _manager?.Close(); // reopen so every field shows the restored data
+        ShowManager();
     }
+
+    // ── Library ──
 
     private void ApplyLibrary()
     {
         _matcher.Configure(_lib.Snippets, _lib.Settings.EndChars);
         _monitor.SetExcludedApps(_lib.Settings.ExcludedApps);
+        _excluded = new HashSet<string>(_lib.Settings.ExcludedApps.Select(n => n.Trim().Replace(".exe", "", StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase);
     }
 
-    private void Save() => Save(backup: true);
+    public void Save() => SaveCore(backup: true);
 
-    private void Save(bool backup)
+    private void SaveCore(bool backup)
     {
         try
         {
@@ -134,23 +209,27 @@ internal sealed class TrayContext : ApplicationContext
 
     private void ShowManager()
     {
-        if (_manager is { IsDisposed: false }) { _manager.Activate(); return; }
-        _manager = new ManagerForm(_lib, Save, () => TryBackup(silent: false), path =>
+        if (_manager is { IsDisposed: false })
         {
-            if (!Restore(path)) return;
-            _manager?.Close(); // reopen so every field shows the restored data
-            ShowManager();
-        });
+            if (_manager.WindowState == FormWindowState.Minimized) _manager.WindowState = FormWindowState.Normal;
+            _manager.Activate();
+            return;
+        }
+        _manager = new ManagerForm(this);
         _manager.Show();
     }
 
     protected override void ExitThreadCore()
     {
+        _clipSaveTimer.Stop();
+        SaveClips();
         _backupTimer.Dispose();
         _monitor.Dispose();
+        _clipMonitor.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         _manager?.Close();
+        _picker?.Dispose();
         base.ExitThreadCore();
     }
 }

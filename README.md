@@ -2,7 +2,7 @@
 
 # Abbrevo
 
-A lightweight, private **text expander for Windows**. Type a short abbreviation and Abbrevo replaces it with your snippet: phrases, signatures, dates, templates, wrapped clipboard text.
+A lightweight, private **text expander and clipboard manager for Windows**. Type a short abbreviation and Abbrevo replaces it with your snippet: phrases, signatures, dates, templates, wrapped clipboard text. Press a hotkey to search and paste anything you copied earlier.
 
 - Tiny: one ~200 KB `.exe` (or a standalone build that needs no .NET install)
 - Fast: native Windows keyboard hook on its own thread
@@ -31,7 +31,25 @@ Type an abbreviation, then an ending key (space, Enter, Tab, `. , ; : ! ? ) ] } 
 | `{enter}` `{tab}` | Enter / Tab key |
 | `{{` | Literal `{` |
 
-Tray menu: Snippets, Pause, Open data folder, Exit.
+Each snippet has an on/off switch in the list (or select it and press Space) so you can disable it without deleting it.
+
+Tray menu: Snippets, Clipboard history, Pause, Open data folder, Exit.
+
+## Clipboard manager
+Abbrevo keeps a history of text you copy. Press **Ctrl+Alt+V** (configurable) in any app to open the picker:
+
+| Key | Action |
+|---|---|
+| Type | Search |
+| Enter / click | Paste into the app you were using |
+| Ctrl+1 … Ctrl+9 | Paste that item |
+| Ctrl+P | Pin / unpin (pinned items never age out) |
+| Ctrl+Delete | Remove |
+| Esc | Close |
+
+The Clipboard tab shows the full history with a preview, plus options: keep history on/off, how many items, hotkey, skip passwords and keys, and *remember after restart* (off by default; when on, the history is stored encrypted with DPAPI).
+
+Never recorded: copies from password managers and other apps that mark content as private (Windows clipboard-history flags), copies in excluded apps, and (by default) text that looks like a password or API key. Pause in the tray menu also pauses clipboard history.
 
 ## Backups
 Settings → Backup: automatic backups **after every change** (default), **daily** or **weekly** to `Documents\Abbrevo Backups` or any folder you choose (e.g. a synced OneDrive folder). The newest 30 are kept. You can also back up now, or restore from a backup; your current snippets are backed up before a restore.

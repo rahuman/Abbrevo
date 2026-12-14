@@ -23,6 +23,16 @@ public sealed class AppSettings
     public int ClipboardThreshold { get; set; } = 300;
     /// <summary>Pause between injected keys, in ms. Some apps (browsers, Electron, RDP) drop or reorder keys sent in one burst.</summary>
     public int KeyDelayMs { get; set; } = 4;
+    // Clipboard manager
+    public bool ClipboardEnabled { get; set; } = true;
+    public int ClipboardMax { get; set; } = 50;
+    /// <summary>Keep history after restart (always DPAPI-encrypted). Off by default: history lives in memory only.</summary>
+    public bool ClipboardPersist { get; set; }
+    /// <summary>Skip copies that look like passwords or keys.</summary>
+    public bool ClipboardSkipSecrets { get; set; } = true;
+    /// <summary>Hotkey that opens the clipboard picker, e.g. "Ctrl+Alt+V". Empty = none.</summary>
+    public string ClipboardHotkey { get; set; } = "Ctrl+Alt+V";
+
     public BackupMode BackupMode { get; set; } = BackupMode.OnChange;
     /// <summary>Empty = Documents\Abbrevo Backups.</summary>
     public string BackupFolder { get; set; } = "";

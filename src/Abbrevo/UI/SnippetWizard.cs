@@ -11,10 +11,10 @@ internal sealed class SnippetWizard : Form
     private readonly Panel[] _steps;
     private int _step;
 
-    private readonly Label _title = new() { AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 12, FontStyle.Bold), Margin = new Padding(3, 3, 3, 10) };
-    private readonly Button _back = new() { Text = "< &Back", AutoSize = true };
-    private readonly Button _next = new() { Text = "&Next >", AutoSize = true };
-    private readonly Button _cancel = new() { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
+    private readonly Label _title = new() { AutoSize = true, Font = Theme.Title, Margin = new Padding(3, 3, 3, 10) };
+    private readonly PillButton _back = new("Back");
+    private readonly PillButton _next = new("Next", ButtonKind.Primary);
+    private readonly PillButton _cancel = new("Cancel") { DialogResult = DialogResult.Cancel };
 
     // Step 1
     private readonly RadioButton _kText = new() { Text = "Plain text  –  a phrase, address, reply you type often", AutoSize = true, Checked = true };
@@ -24,11 +24,11 @@ internal sealed class SnippetWizard : Form
 
     // Step 2
     private readonly TextBox _body = new() { Multiline = true, AcceptsReturn = true, AcceptsTab = true, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 10), Dock = DockStyle.Fill };
-    private readonly Button _insertVar = new() { Text = "Insert variable ▾", AutoSize = true };
+    private readonly PillButton _insertVar = new("Insert variable ▾", ButtonKind.Plain);
     private readonly ComboBox _dateFmt = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420 };
     private readonly TextBox _prefix = new() { Width = 200, Text = "\"" };
     private readonly TextBox _suffix = new() { Width = 200, Text = "\"" };
-    private readonly Label _preview = new() { AutoSize = true, MaximumSize = new Size(560, 0), Font = new Font("Consolas", 10), ForeColor = Color.FromArgb(30, 64, 175) };
+    private readonly Label _preview = new() { AutoSize = true, MaximumSize = new Size(560, 0), Font = new Font("Consolas", 10), ForeColor = Theme.Accent };
     private readonly Panel _bodyHost = new() { Dock = DockStyle.Fill };
 
     // Step 3
@@ -54,6 +54,7 @@ internal sealed class SnippetWizard : Form
         ClientSize = new Size(LogicalToDeviceUnits(620), LogicalToDeviceUnits(440));
         CancelButton = _cancel;
         AutoScaleMode = AutoScaleMode.Dpi;
+        Theme.ApplyWindow(this);
 
         _steps = new[] { StepKind(), StepContent(), StepTrigger(), StepDone() };
 
@@ -235,7 +236,7 @@ internal sealed class SnippetWizard : Form
             _summary.Text = $"Expands {how}\n\nInserts:\n{_preview.Text}\n\nClick Finish to save.";
         }
         _back.Enabled = _step > 0;
-        _next.Text = _step == 3 ? "&Finish" : "&Next >";
+        _next.Text = _step == 3 ? "Finish" : "Next";
         AcceptButton = _step == 1 && SelectedKind is Kind.Text or Kind.Template ? null : _next; // Enter = new line in the text box
     }
 

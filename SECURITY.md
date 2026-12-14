@@ -9,6 +9,7 @@ Abbrevo installs a system-wide keyboard hook, so security matters.
 - Abbrevo never tracks keys in excluded apps (password managers by default) or in its own windows.
 - Snippets can be encrypted at rest with Windows DPAPI (current user).
 - Clipboard pastes are marked to stay out of clipboard history, cloud clipboard and clipboard managers.
+- Clipboard history is local and per user. It skips content apps mark as private (password managers, Windows clipboard-history flags), excluded apps, and text that looks like a password or key. It is kept in memory unless *remember after restart* is on, and then it is DPAPI-encrypted.
 - Runs without admin rights.
 
 ## Reporting a vulnerability
