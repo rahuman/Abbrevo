@@ -107,6 +107,11 @@ public sealed class AppSettings
     public bool Autocorrect { get; set; }
     /// <summary>Offer to finish long words you've typed before (learned in memory only). Off by default.</summary>
     public bool WordComplete { get; set; }
+    /// <summary>Check GitHub for a newer version once a week (only the version number is fetched). Off by default.</summary>
+    public bool AutoUpdate { get; set; }
+    public DateTime? LastUpdateCheckUtc { get; set; }
+    /// <summary>A version the user chose to skip, e.g. "0.8.0".</summary>
+    public string SkippedVersion { get; set; } = "";
     /// <summary>Notice phrases typed again and again and offer to make them snippets. Off by default; memory only.</summary>
     public bool SuggestSnippets { get; set; }
     /// <summary>Read-only team library (.json or .csv), e.g. on a network share. Empty = none.</summary>

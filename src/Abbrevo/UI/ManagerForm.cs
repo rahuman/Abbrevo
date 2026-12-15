@@ -885,6 +885,24 @@ internal sealed class ManagerForm : Form
 
         scroll.Controls.Add(Section("Shortcuts", BuildShortcuts()));
 
+        // Updates
+        var autoUpdate = new ToggleSwitch("Check for updates once a week") { Checked = S.AutoUpdate && !Updater.DisabledByPolicy, Enabled = !Updater.DisabledByPolicy };
+        autoUpdate.CheckedChanged += (_, _) => { S.AutoUpdate = autoUpdate.Checked; SettingsChanged(); };
+        var checkNow = new PillButton("Check now");
+        var updateStatus = Theme.Note(Updater.DisabledByPolicy ? "Updates are managed by your administrator."
+            : $"You have version {Updater.Current.ToString(3)}." + (S.LastUpdateCheckUtc is { } last ? $" Last checked {Ago(last)}." : ""), 640);
+        checkNow.Enabled = !Updater.DisabledByPolicy;
+        checkNow.Click += async (_, _) =>
+        {
+            checkNow.Enabled = false;
+            updateStatus.Text = "Checking…";
+            updateStatus.Text = await _host.CheckForUpdatesAsync(manual: true);
+            checkNow.Enabled = true;
+        };
+        scroll.Controls.Add(Section("Updates", autoUpdate, Row(checkNow), updateStatus,
+            Theme.Note("This is the only time Abbrevo goes online. It asks GitHub for the latest version number, and downloads an update only after you say yes. " +
+                       "The installer is checked against its published SHA-256 before it runs. Nothing about you, your snippets or your typing is ever sent.", 640)));
+
         // Suggestions and team library
         var suggest = new ToggleSwitch("Suggest snippets for sentences I type often") { Checked = S.SuggestSnippets };
         suggest.CheckedChanged += (_, _) => { S.SuggestSnippets = suggest.Checked; SettingsChanged(); };

@@ -142,3 +142,42 @@ public class MasterPasswordTests
         Directory.Delete(dir, true);
     }
 }
+
+public class UpdateTests
+{
+    private const string Json = """
+    {"tag_name":"v0.8.0","html_url":"https://github.com/rahuman/Abbrevo/releases/tag/v0.8.0","draft":false,"prerelease":false,
+     "assets":[{"name":"Abbrevo-0.8.0-setup.exe","browser_download_url":"https://github.com/rahuman/Abbrevo/releases/download/v0.8.0/Abbrevo-0.8.0-setup.exe","size":123},
+               {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/rahuman/Abbrevo/releases/download/v0.8.0/SHA256SUMS.txt","size":9}]}
+    """;
+
+    [Fact]
+    public void ParsesLatestRelease()
+    {
+        var u = UpdateInfo.Parse(Json)!;
+        Assert.Equal(new Version(0, 8, 0), u.Version);
+        Assert.Equal("Abbrevo-0.8.0-setup.exe", u.SetupName);
+        Assert.NotNull(u.SumsUrl);
+        Assert.True(u.IsNewerThan(new Version(0, 7, 1, 0)));
+        Assert.False(u.IsNewerThan(new Version(0, 8, 0, 0)));
+        Assert.Null(UpdateInfo.Parse(Json.Replace("\"prerelease\":false", "\"prerelease\":true")));
+        Assert.Null(UpdateInfo.Parse("not json"));
+    }
+
+    [Fact]
+    public void FindsHash()
+    {
+        var h = new string('a', 64);
+        Assert.Equal(h, UpdateInfo.HashFor($"{new string('b', 64)}  other.zip\n{h.ToUpperInvariant()}  Abbrevo-0.8.0-setup.exe\n", "Abbrevo-0.8.0-setup.exe"));
+        Assert.Null(UpdateInfo.HashFor("xyz  Abbrevo-0.8.0-setup.exe", "Abbrevo-0.8.0-setup.exe"));
+    }
+
+    [Fact]
+    public void WeeklyAndTags()
+    {
+        var now = DateTime.UtcNow;
+        Assert.True(UpdateInfo.IsDue(null, now));
+        Assert.False(UpdateInfo.IsDue(now.AddDays(-2), now));
+        Assert.False(UpdateInfo.TryVersion("v1.0.0-beta", out _));
+    }
+}

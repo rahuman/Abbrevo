@@ -21,9 +21,11 @@ jobs:
       - name: No network code
         shell: bash
         run: |
-          if grep -rnE "System\.Net|HttpClient|WebClient|Socket" --include=*.cs --exclude-dir=obj --exclude-dir=bin src/; then
-            echo "::error::Network APIs are not allowed in Abbrevo"; exit 1
+          # The opt-in updater (Win/Updater.cs) is the only file allowed to use the network.
+          if grep -rnE "System\.Net|HttpClient|WebClient|Socket|WebRequest" --include=*.cs --exclude-dir=obj --exclude-dir=bin --exclude=Updater.cs src/; then
+            echo "::error::Network APIs are only allowed in src/Abbrevo/Win/Updater.cs"; exit 1
           fi
+          test "$(find src -name Updater.cs -not -path '*/obj/*' | wc -l)" = 1 || { echo "::error::Only one Updater.cs is allowed"; exit 1; }
 
       - name: No network references in the build
         shell: bash

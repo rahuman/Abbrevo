@@ -29,7 +29,8 @@ Abbrevo also remembers what you copy, so you can paste something from earlier wi
 4. Click **+** to add a snippet: an abbreviation (e.g. `;sig`) and the text it becomes. Click **Save**.
 5. Type your abbreviation in any app, then press space. Done.
 
-To update, just run the newer setup. It keeps your snippets and settings.
+To update, run the newer setup, or turn on **Settings → Updates** and Abbrevo will offer new versions itself
+(off by default; it always asks first). Your snippets and settings are kept.
 
 <details>
 <summary>Other downloads (no installer)</summary>
@@ -100,7 +101,8 @@ All off until you turn them on in **Settings**:
 
 ## Your privacy
 
-- **No internet.** Abbrevo has no network code at all, so nothing you type can leave your PC.
+- **Offline by default.** Abbrevo never goes online unless you turn on update checks (Settings → Updates). Even then it
+  only asks GitHub for the latest version number, and downloads an update only after you say yes. Nothing you type is ever sent.
 - **Nothing is recorded.** It only remembers the last few characters you typed (in memory) to spot abbreviations.
 - **Passwords are skipped.** Password managers are ignored, and copied text that looks like a password isn't kept.
 - **Your data stays yours.** Snippets are saved in your Windows profile. In Settings → General you can lock them
@@ -118,6 +120,7 @@ Details: [SECURITY.md](SECURITY.md).
 - Upgrades happen in place. Running the newer setup closes Abbrevo and keeps everyone's data.
 - Install it where people type, which for remote desktops is the remote server.
 - Like any normal app, Abbrevo can't type into programs running as administrator.
+- To stop update checks for everyone, set `HKLM\Software\Policies\Abbrevo` → `DisableUpdates` = 1 (DWORD).
 
 ## Something not working?
 

@@ -15,6 +15,8 @@ internal interface IAppHost
     string ApplyHotkey(string id);
     string? BackupNow();
     Encryption Encryption { get; }
+    /// <summary>Checks GitHub for a newer version (and offers it). Returns a status line.</summary>
+    System.Threading.Tasks.Task<string> CheckForUpdatesAsync(bool manual);
     /// <summary>Switch how snippets are protected (asks for passwords as needed). False = cancelled.</summary>
     bool SetEncryption(Encryption mode, IWin32Window owner);
     bool ChangePassword(IWin32Window owner);

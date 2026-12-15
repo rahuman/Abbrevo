@@ -25,6 +25,9 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
     private readonly Dictionary<int, string> _snippetHotkeys = new();
     private readonly System.Windows.Forms.Timer _usageSaveTimer = new() { Interval = 5000 };
     private readonly System.Windows.Forms.Timer _sharedTimer = new() { Interval = 60_000 };
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 60_000 }; // first check a minute after start, then every 6 h
+    private bool _updateBusy;
+    private UpdateInfo? _pendingUpdate;
     private readonly PhraseTracker _phrases = new();
     private readonly WordCompleter _completer = new();
     private readonly List<Snippet> _autocorrect = Autocorrect.Snippets();
@@ -62,6 +65,14 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         LoadShared(force: true);
         _sharedTimer.Tick += (_, _) => { if (LoadShared(force: false)) ApplyLibrary(); };
         _sharedTimer.Start();
+        _updateTimer.Tick += async (_, _) =>
+        {
+            _updateTimer.Interval = 6 * 60 * 60 * 1000;
+            var s = _lib.Settings;
+            if (s.AutoUpdate && !Updater.DisabledByPolicy && UpdateInfo.IsDue(s.LastUpdateCheckUtc, DateTime.UtcNow))
+                await CheckForUpdatesAsync(manual: false);
+        };
+        _updateTimer.Start();
         ApplyLibrary();
         _monitor.Start();
 
@@ -235,6 +246,83 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         return _sharedStatus;
     }
 
+    // ── Updates (opt-in; all network code is in Win/Updater.cs) ──
+
+    /// <summary>Asks GitHub for the latest version; if newer, asks the user what to do. Returns a status line.</summary>
+    public async Task<string> CheckForUpdatesAsync(bool manual)
+    {
+        if (Updater.DisabledByPolicy) return "Updates are managed by your administrator.";
+        if (_updateBusy) return "Already checking…";
+        _updateBusy = true;
+        try
+        {
+            UpdateInfo? u;
+            try { u = await Updater.CheckAsync(); }
+            catch (Exception ex) { return "Couldn't reach GitHub: " + ex.Message; }
+            _lib.Settings.LastUpdateCheckUtc = DateTime.UtcNow;
+            SaveCore(backup: false);
+            var current = Updater.Current;
+            if (u == null) return "Couldn't read the latest release.";
+            if (!u.IsNewerThan(current)) return $"You have the latest version ({current.ToString(3)}).";
+            if (!manual && u.ToString() == _lib.Settings.SkippedVersion) return $"Version {u} is available (skipped).";
+            if (manual) await OfferUpdate(u, current);
+            else
+            {
+                // Don't interrupt typing with a dialog: a tray notice, the dialog when clicked.
+                _pendingUpdate = u;
+                _pendingSuggestion = null;
+                _tray.ShowBalloonTip(10000, $"Abbrevo {u} is available", "Click here to see the update options.", ToolTipIcon.Info);
+            }
+            return $"Version {u} is available.";
+        }
+        finally { _updateBusy = false; }
+    }
+
+    private async Task OfferUpdate(UpdateInfo u, Version current)
+    {
+        bool canInstall = Updater.InstalledWithSetup && u.SetupUrl != null && u.SumsUrl != null;
+        var install = new TaskDialogButton(canInstall ? "Update now" : "Open download page");
+        var notes = new TaskDialogButton("What's new");
+        var skip = new TaskDialogButton("Skip this version");
+        var later = new TaskDialogButton("Later");
+        var page = new TaskDialogPage
+        {
+            Caption = AppInfo.Name,
+            Heading = $"Abbrevo {u} is available",
+            Text = $"You have {current.ToString(3)}." + (canInstall
+                ? "\n\nUpdate now downloads the installer from GitHub, checks it, then closes Abbrevo, updates it and starts it again. Your snippets and settings are kept."
+                : "\n\nThis copy wasn't installed with the setup, so download the new version from the release page."),
+            Icon = TaskDialogIcon.Information,
+            Buttons = { install, notes, skip, later },
+            DefaultButton = install,
+        };
+        var choice = TaskDialog.ShowDialog(page, TaskDialogStartupLocation.CenterScreen);
+        if (choice == notes || (choice == install && !canInstall)) { OpenUrl(u.PageUrl.Length > 0 ? u.PageUrl : Updater.ReleasePage); return; }
+        if (choice == skip) { _lib.Settings.SkippedVersion = u.ToString(); SaveCore(backup: false); return; }
+        if (choice != install) return;
+
+        _tray.ShowBalloonTip(3000, AppInfo.Name, $"Downloading Abbrevo {u}…", ToolTipIcon.Info);
+        string file;
+        try { file = await Updater.DownloadAsync(u, null); }
+        catch (Exception ex) { MessageBox.Show("The update couldn't be downloaded:\n" + ex.Message + "\n\nNothing was changed.", AppInfo.Name); return; }
+
+        if (MessageBox.Show($"Abbrevo {u} is downloaded and checked. Install it now?\n\nAbbrevo will close for a moment and start again.",
+                AppInfo.Name, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        try
+        {
+            _usageSaveTimer.Stop();
+            SaveCore(backup: false);
+            SaveClips();
+            Updater.RunSetup(file);
+        }
+        catch (Exception ex) { MessageBox.Show("The installer didn't start: " + ex.Message, AppInfo.Name); }
+    }
+
+    private static void OpenUrl(string url)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); } catch { }
+    }
+
     // ── Word completion ──
 
     private void ShowCompletion(string? word)
@@ -262,12 +350,14 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
     {
         if (!_lib.Settings.SuggestSnippets) return;
         _pendingSuggestion = phrase;
+        _pendingUpdate = null;
         var shown = phrase.Length > 60 ? phrase[..60] + "…" : phrase;
         _tray.ShowBalloonTip(8000, "Make this a snippet?", $"You've typed \"{shown}\" {PhraseTracker.Threshold} times. Click to save it as a snippet.", ToolTipIcon.Info);
     }
 
-    private void OnBalloonClicked()
+    private async void OnBalloonClicked()
     {
+        if (_pendingUpdate is { } up) { _pendingUpdate = null; await OfferUpdate(up, Updater.Current); return; }
         if (_pendingSuggestion is not { } p) return;
         _pendingSuggestion = null;
         ShowManager();
@@ -515,6 +605,7 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         SaveClips();
         if (_usageSaveTimer.Enabled) { _usageSaveTimer.Stop(); try { _store.Save(_lib); } catch { } }
         _sharedTimer.Dispose();
+        _updateTimer.Dispose();
         _backupTimer.Dispose();
         _monitor.Dispose();
         _clipMonitor.Dispose();

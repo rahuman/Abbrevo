@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <AssemblyName>Abbrevo</AssemblyName>
     <RootNamespace>Abbrevo</RootNamespace>
-    <Version>0.7.1</Version>
+    <Version>0.8.0</Version>
     <Product>Abbrevo</Product>
     <Description>Lightweight, private text expander for Windows.</Description>
     <Copyright>Copyright (c) 2026 rahuman. PolyForm Noncommercial 1.0.0; commercial use requires permission.</Copyright>
@@ -30,6 +30,7 @@
     <Using Include="System.IO" />
     <Using Include="System.Linq" />
     <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
     <Using Include="System.Drawing" />
     <Using Include="System.Windows.Forms" />
   </ItemGroup>
