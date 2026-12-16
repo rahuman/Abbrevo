@@ -88,6 +88,10 @@ public sealed class AppSettings
     public int ClipboardThreshold { get; set; } = 300;
     /// <summary>Pause between injected keys, in ms. Some apps (browsers, Electron, RDP) drop or reorder keys sent in one burst.</summary>
     public int KeyDelayMs { get; set; } = 4;
+    public const int MaxKeyDelayMs = 200;
+    /// <summary>Typing delay in ms, kept within 0..MaxKeyDelayMs.</summary>
+    public int KeyDelay => Math.Clamp(KeyDelayMs, 0, MaxKeyDelayMs);
+    public static readonly int[] KeyDelayPresets = { 0, 2, 4, 8, 15, 30, 60, 100 };
     // Clipboard manager
     public bool ClipboardEnabled { get; set; } = true;
     public int ClipboardMax { get; set; } = 50;

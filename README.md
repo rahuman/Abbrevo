@@ -124,7 +124,7 @@ Details: [SECURITY.md](SECURITY.md).
 
 ## Something not working?
 
-- **Letters go missing or arrive in the wrong order** in one app: raise **Delay between typed keys** in Settings → Typing.
+- **Letters go missing or arrive in the wrong order** in one app: slow down typing with **Typing speed** in the tray menu, or set the exact delay (0 to 200 ms) in Settings → Typing.
 - **Nothing expands:** check the tray icon isn't grey (paused), and the app isn't listed under Settings → General → excluded apps.
 - **A hotkey does nothing:** another app may own it. Settings → Shortcuts shows a warning; pick a different key.
 - Still stuck? [Open an issue](https://github.com/rahuman/Abbrevo/issues).

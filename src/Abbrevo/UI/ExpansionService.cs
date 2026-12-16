@@ -44,7 +44,7 @@ internal sealed class ExpansionService
     }
 
     /// <summary>Types plain text at the caret (word completion). The hook already set Busy.</summary>
-    public void TypeText(string text) => Run(() => TextSender.Type(text, Math.Clamp(_settings().KeyDelayMs, 0, 100)));
+    public void TypeText(string text) => Run(() => TextSender.Type(text, _settings().KeyDelay));
 
     private void Run(Action a)
     {
@@ -61,7 +61,7 @@ internal sealed class ExpansionService
     {
         var target = Focus.GetForegroundWindow();
         var cfg = _settings();
-        int delay = Math.Clamp(cfg.KeyDelayMs, 0, 100);
+        int delay = cfg.KeyDelay;
 
         // 1. Pick one when several share the abbreviation, or confirm if asked to.
         var snippet = r.Snippet;
@@ -178,11 +178,11 @@ internal sealed class ExpansionService
         }
         if (endChar is char e) { rtb.Select(rtb.TextLength, 0); rtb.SelectedText = e == '\r' ? "\n" : e.ToString(); }
         var cfg = _settings();
-        TextSender.Backspaces(backspaces, Math.Clamp(cfg.KeyDelayMs, 0, 100));
+        TextSender.Backspaces(backspaces, cfg.KeyDelay);
         var data = new DataObject();
         data.SetData(DataFormats.Rtf, rtb.Rtf);
         data.SetText(rtb.Text.Replace("\r\n", "\n").Replace("\n", "\r\n"));
-        if (!TryPaste(data)) TextSender.Type(rtb.Text.Replace("\r\n", "\n"), Math.Clamp(cfg.KeyDelayMs, 0, 100)); // clipboard busy: plain text
+        if (!TryPaste(data)) TextSender.Type(rtb.Text.Replace("\r\n", "\n"), cfg.KeyDelay); // clipboard busy: plain text
         return true;
     }
 
@@ -218,7 +218,7 @@ internal sealed class ExpansionService
     private void Output(string text, int backspaces, int left)
     {
         var cfg = _settings();
-        int delay = Math.Clamp(cfg.KeyDelayMs, 0, 100);
+        int delay = cfg.KeyDelay;
         TextSender.Backspaces(backspaces, delay);
         if (Keystrokes.HasActions(text)) { TextSender.TypeWithActions(text, delay, Launch); TextSender.CursorLeft(left, delay); return; }
         bool pasted = cfg.ClipboardThreshold > 0 && text.Length >= cfg.ClipboardThreshold && TryPaste(text);

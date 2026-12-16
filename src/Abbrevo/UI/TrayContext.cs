@@ -91,6 +91,20 @@ internal sealed class TrayContext : ApplicationContext, IAppHost
         menu.Items.Add("&Clipboard history…", null, (_, _) => ShowPicker());
         menu.Items.Add("Insert snippet…", null, (_, _) => ShowSnippetMenu());
         menu.Items.Add(_pauseItem);
+        var speed = new ToolStripMenuItem("Typing &speed");
+        speed.DropDown = new ToolStripDropDownMenu { Font = Theme.Body, ShowImageMargin = true, ShowCheckMargin = true };
+        foreach (var ms in AppSettings.KeyDelayPresets)
+        {
+            var label = ms == 0 ? "0 ms (fastest)" : ms == 4 ? "4 ms (default)" : $"{ms} ms";
+            var item = new ToolStripMenuItem(label) { Tag = ms };
+            item.Click += (_, _) => { _lib.Settings.KeyDelayMs = ms; SaveCore(backup: false); };
+            speed.DropDownItems.Add(item);
+        }
+        speed.DropDownOpening += (_, _) =>
+        {
+            foreach (ToolStripMenuItem i in speed.DropDownItems) i.Checked = (int)i.Tag! == _lib.Settings.KeyDelay;
+        };
+        menu.Items.Add(speed);
         menu.Items.Add("Open data &folder", null, (_, _) =>
             System.Diagnostics.Process.Start("explorer.exe", $"\"{AppInfo.DataDir}\""));
         menu.Items.Add(new ToolStripSeparator());

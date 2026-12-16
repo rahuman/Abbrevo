@@ -936,13 +936,13 @@ internal sealed class ManagerForm : Form
                        "re-read when the file changes. Your own snippet with the same abbreviation wins. Export from ⋯ to make one.", 640)));
 
         // Typing
-        var keyDelay = new NumericUpDown { Minimum = 0, Maximum = 100, Value = Math.Clamp(S.KeyDelayMs, 0, 100), Width = 80, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body };
+        var keyDelay = new NumericUpDown { Minimum = 0, Maximum = AppSettings.MaxKeyDelayMs, Value = S.KeyDelay, Increment = 1, Width = 80, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body };
         var threshold = new NumericUpDown { Minimum = 0, Maximum = 100000, Value = Math.Clamp(S.ClipboardThreshold, 0, 100000), Width = 90, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body };
         keyDelay.ValueChanged += (_, _) => { S.KeyDelayMs = (int)keyDelay.Value; SettingsChanged(); };
         threshold.ValueChanged += (_, _) => { S.ClipboardThreshold = (int)threshold.Value; SettingsChanged(); };
         scroll.Controls.Add(Section("Typing",
-            Row(new Label { Text = "Delay between typed keys (ms)", AutoSize = true, Margin = new Padding(2, 7, 8, 0) }, keyDelay),
-            Theme.Note("Raise this if characters go missing or arrive out of order in some apps. 0 = fastest."),
+            Row(new Label { Text = "Typing speed: delay between keys (ms)", AutoSize = true, Margin = new Padding(2, 7, 8, 0) }, keyDelay),
+            Theme.Note("Lower = faster, higher = slower (0 to 200 ms, default 4). Raise it if characters go missing or arrive out of order in some apps. Also in the tray menu under Typing speed."),
             Row(new Label { Text = "Paste instead of typing from (characters)", AutoSize = true, Margin = new Padding(2, 7, 8, 0) }, threshold),
             Theme.Note("Long snippets are pasted via the clipboard (kept out of clipboard history). 0 = always type.")));
 

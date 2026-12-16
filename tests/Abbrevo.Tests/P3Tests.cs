@@ -180,4 +180,17 @@ public class UpdateTests
         Assert.False(UpdateInfo.IsDue(now.AddDays(-2), now));
         Assert.False(UpdateInfo.TryVersion("v1.0.0-beta", out _));
     }
+
+public class TypingSpeedTests
+{
+    [Fact]
+    public void DelayIsClamped()
+    {
+        var s = new AppSettings();
+        Assert.Equal(4, s.KeyDelay);
+        s.KeyDelayMs = 500; Assert.Equal(AppSettings.MaxKeyDelayMs, s.KeyDelay);
+        s.KeyDelayMs = -3; Assert.Equal(0, s.KeyDelay);
+        Assert.All(AppSettings.KeyDelayPresets, p => Assert.InRange(p, 0, AppSettings.MaxKeyDelayMs));
+    }
+}
 }
